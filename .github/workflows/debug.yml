@@ -71,7 +71,7 @@ jobs:
           ./gradlew assembleDebug --no-daemon --max-workers=1 --stacktrace
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AVBox_debug
           path: app/build/outputs/apk/debug/AVBox_debug.apk
