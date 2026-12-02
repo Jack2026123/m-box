@@ -352,12 +352,40 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                                 ControlThemeStore.setGroupFontColorArgb(ControlGroup.CAPSULE, 0)
                                 ControlThemeStore.setGroupBorderColorArgb(ControlGroup.CAPSULE, 0)
                                 // 主题包也写 control_ 那份（2026-12-02 用户拍板），切回默认时把这 5 项也复位到
-                                // 内置默认，否则上套包的浮雕/曲面/光感/圆角留在默认主题上；开关位不动。
+                                // 内置默认，否则上套包的浮雕/曲面/光感/圆角留在默认主题上。
                                 ControlThemeStore.setReliefProfile(EffectsState.DEFAULT_RELIEF_PROFILE)
                                 ControlThemeStore.setReliefMagnitude(EffectsState.DEFAULT_CARD_ELEVATION_DP)
                                 ControlThemeStore.setCurvature(EffectsState.DEFAULT_CURVATURE)
                                 ControlThemeStore.setLightBrightness(EffectsState.DEFAULT_LIGHT_BRIGHTNESS)
                                 ControlThemeStore.setCornerScale(1.0f)
+                                // 2026-12-02 晚用户拍板：主题也管开关，3.09“开关位不动”作废。切回默认时开关也
+                                // 复位到内置默认（浮雕关/曲面关/往里折），否则上套包的开关留在默认主题上。
+                                // 注意：内置默认就是关（ControlThemePresets.DEFAULT 与 EffectsState 默认都是 false），
+                                // 不是开；用户现在开着曲面是自己手动开的，切回默认会关掉。
+                                ControlThemeStore.setReliefEnabled(false)
+                                EffectsState.setReliefEnabled(false)
+                                ControlThemeStore.setCurvatureEnabled(false)
+                                EffectsState.setCurvatureEnabled(false)
+                                ControlThemeStore.setCurvatureOutward(false)
+                                EffectsState.setCurvatureOutward(false)
+                                // 主题包也管首页布局（沉浸/普通/简约/轮播），切回默认时复位到设备默认
+                                // （平板竖排/手机沉浸），否则上套包的首页布局留在默认主题上（去不干净同类问题）。
+                                HomeSettings.resetToDefault()
+                                // 主题包也管胶囊配饰/水光/圆角倍率/选中色/强调色/装饰动态，切回默认时一并复位。
+                                ControlThemeStore.setCapsuleDecoration(ControlTheme.DECORATION_NONE)
+                                ControlThemeStore.setCapsuleDecorationAnimated(true)
+                                ControlThemeStore.setGroupWaterGloss(ControlGroup.CAPSULE, ControlThemeStore.DEFAULT_CAPSULE_WATER_GLOSS)
+                                ControlThemeStore.setGroupWaterGloss(ControlGroup.CARD, ControlThemeStore.DEFAULT_CARD_WATER_GLOSS)
+                                ControlThemeStore.setGroupCornerScale(ControlGroup.CAPSULE, 1.0f)
+                                ControlThemeStore.setGroupSelectedContentColorArgb(ControlGroup.CAPSULE, 0)
+                                ControlThemeStore.setGroupCustomColorArgb(ControlGroup.CAPSULE, 0)
+                                // 液态玻璃开关 + 字体档位 + 动画速度也复位到内置默认。
+                                LiquidGlassState.setNavbarEnabled(false)
+                                LiquidGlassState.setControlsEnabled(false)
+                                LiquidGlassState.setDispersion(LiquidGlassState.DEFAULT_DISPERSION)
+                                ControlThemeStore.setFontScale(1.0f)
+                                EffectsState.setFontStep(EffectsState.FONT_STANDARD)
+                                EffectsState.resetAnimSpeed()
                             }
                             AppThemeState.setSource(ThemeSource.SYSTEM)
                         },
@@ -403,7 +431,8 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                 // 2.99 主题包一键导入：总开关 + 选择文件夹 + 已导入包网格（点包即应用主题+壁纸）+ 每包删除钮；
                 // 包是额外选项。applyPack 里已走 ThemePresets.apply，这里只把滑杆值跟包走。
                 ThemePackGroup(onApplyPack = { preset ->
-                    // 3.09：主题包不再写浮雕 / 曲面 / 光感 / 圆角（已归百变控件），只同步不搬的项。
+                    // 3.09（2026-12-02 用户拍板）：主题包也写浮雕 / 曲面 / 光感 / 圆角到百变控件，
+                    // 2026-12-02 晚又拍板：开关（浮雕/曲面/曲率方向）也跟主题走；这里只同步透明度滑杆值。
                     highValue = preset.highTransparency.toFloat()
                     posterValue = preset.posterTransparency.toFloat()
                     ambientValue = preset.ambientLevel.toFloat()

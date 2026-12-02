@@ -66,6 +66,11 @@ object HomeSettings {
         mutableLayout.value = layout
     }
 
+    /** 切回默认主题时复位：回到设备默认值（平板竖排、手机沉浸横排），与 current() 无 KV 时的兜底同值。 */
+    fun resetToDefault() {
+        setLayout(defaultLayout)
+    }
+
     private fun smallestWidthDp(): Int =
         AppContextHolder.context()?.resources?.configuration?.smallestScreenWidthDp ?: 0
 }

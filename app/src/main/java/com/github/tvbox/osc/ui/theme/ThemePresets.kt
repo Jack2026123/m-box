@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.ui.theme
 
+import com.github.tvbox.osc.util.HomeSettings
 import com.materialkolor.PaletteStyle
 
 /**
@@ -36,6 +37,31 @@ data class ThemePreset(
     val itemSpacingDp: Float,       // 海报行间距 dp
     val contentPaddingDp: Float,    // 页面横向边距 + 顶部边距 dp
     val posterAspectRatio: Float,   // 海报宽高比（宽 / 高），2:3 = 0.667
+    // —— 首页布局 ——
+    /** 首页布局（沉浸/普通/简约/轮播）；null = 包里没写，应用时不动用户当前布局。 */
+    val homeLayout: HomeSettings.HomeLayout? = null,
+    // —— 液态玻璃开关（2026-12-02 用户拍板：主题也管开关，取代 1.93“点主题也不替用户打开”）——
+    /** 底部导航液态玻璃；null = 不动。 */
+    val glassNavbarEnabled: Boolean? = null,
+    /** 应用控件液态玻璃；null = 不动。 */
+    val glassControlsEnabled: Boolean? = null,
+    /** 边缘色散；null = 不动（老包行为：强制开）。 */
+    val glassDispersion: Boolean? = null,
+    // —— 开关（2026-12-02 用户拍板：主题也管开关，取代 3.09“开关位不动”）——
+    /** 浮雕总开关；null = 不动。 */
+    val reliefEnabled: Boolean? = null,
+    /** 曲面总开关；null = 不动。 */
+    val curvatureEnabled: Boolean? = null,
+    /** 曲率方向（开=往外折）；null = 不动。 */
+    val curvatureOutward: Boolean? = null,
+    // —— 字体 / 动画 ——
+    /** 控制面字体缩放（0.9 小 / 1.0 标准 / 1.15 大）；null = 不动。应用时同时写 EffectsState 字体档位。 */
+    val fontScale: Float? = null,
+    /** 动画速度（0 关 / 1 慢 / 2 标准 / 3 快）；null = 不动。 */
+    val animSpeed: Int? = null,
+    // —— 卡片组水光 ——
+    /** 卡片组水光 0..400；null = 不动。 */
+    val cardWaterGloss: Int? = null,
 )
 
 object ThemePresets {
@@ -68,14 +94,33 @@ object ThemePresets {
         EffectsState.setCornerScale(preset.cornerScale)
         // 2026-12-02 用户拍板：主题包也管这 5 项。3.09 那条“不许写随心所欲那份”作废——
         // 总开关开着时渲染读 control_ 那份，只写原主题那份换包也看不见；所以这里同时写
-        // control_ 那份。代价：切主题/包会覆盖用户在百变控件里手动调的这 5 项值（开关位
-        // reliefEnabled/curvatureEnabled 不动，用户关掉的浮雕/曲面仍保持关）。快照升到 v4，
+        // control_ 那份。代价：切主题/包会覆盖用户在百变控件里手动调的这 5 项值。快照升到 v4，
         // 同时存这 5 项 control_ 值，还原时一并写回。
+        // 2026-12-02 晚用户再拍板：主题也管开关（reliefEnabled/curvatureEnabled/curvatureOutward），
+        // 3.09 那条“开关位不动”作废——包里写了开关就按包的来，没写不动。开关位不进快照 v4，
+        // 切回默认主题时在 onSelectDefault 里复位到内置默认（关/关/往里折）。
         ControlThemeStore.setReliefProfile(preset.reliefProfile)
         ControlThemeStore.setReliefMagnitude(preset.elevation)
         ControlThemeStore.setCurvature(preset.curvature)
         ControlThemeStore.setLightBrightness(preset.lightBrightness)
         ControlThemeStore.setCornerScale(preset.cornerScale)
+        // 开关：包里写了才动（EffectsState + control_ 双份都写，跟 5 项同款）。
+        preset.reliefEnabled?.let {
+            EffectsState.setReliefEnabled(it)
+            ControlThemeStore.setReliefEnabled(it)
+        }
+        preset.curvatureEnabled?.let {
+            EffectsState.setCurvatureEnabled(it)
+            ControlThemeStore.setCurvatureEnabled(it)
+        }
+        preset.curvatureOutward?.let {
+            EffectsState.setCurvatureOutward(it)
+            ControlThemeStore.setCurvatureOutward(it)
+        }
+        // 卡片组水光：包里写了才动。
+        preset.cardWaterGloss?.let {
+            ControlThemeStore.setGroupWaterGloss(ControlGroup.CARD, it)
+        }
         EffectsState.setHighTransparencyLevel(preset.highTransparency)
         EffectsState.setPosterTransparencyLevel(preset.posterTransparency)
         EffectsState.setAmbientLevel(preset.ambientLevel)
@@ -83,12 +128,15 @@ object ThemePresets {
         EffectsState.setWallpaperLevel(preset.wallpaperLevel)
         EffectsState.setDetailVeilLevel(preset.detailVeilLevel)
 
-        // 液态玻璃：只写数值类参数。1.93 起不再强制开底部导航与应用
-        // 控件（用户定默认关，点主题也不替用户打开）；边缘色散仍跟主题走。
+        // 液态玻璃：数值类参数一直跟主题走。2026-12-02 用户拍板：开关也跟主题走，
+        // 1.93 那条“点主题也不替用户打开”作废——包里写了开关就按包的来；没写不动
+        // （老包行为不变：底部导航/应用控件不动，边缘色散强制开）。
         LiquidGlassState.setBlurDp(preset.glassBlurDp)
         LiquidGlassState.setDistortionDp(preset.glassDistortionDp)
         LiquidGlassState.setTranslucency(preset.glassTranslucency)
-        LiquidGlassState.setDispersion(true)
+        preset.glassNavbarEnabled?.let { LiquidGlassState.setNavbarEnabled(it) }
+        preset.glassControlsEnabled?.let { LiquidGlassState.setControlsEnabled(it) }
+        LiquidGlassState.setDispersion(preset.glassDispersion ?: true)
 
         // 布局：写原主题那份（EffectsState）。百变控件不管布局这 5 项，
         // 换包即变，总开关开着也不挡（见 EffectsState.config 的注释）。
@@ -97,6 +145,25 @@ object ThemePresets {
         EffectsState.setGridItemSpacingDp(preset.itemSpacingDp)
         EffectsState.setGridContentPaddingDp(preset.contentPaddingDp)
         EffectsState.setPosterAspectRatio(preset.posterAspectRatio)
+
+        // 首页布局：包里写了才换（沉浸/普通/简约/轮播），没写不动用户当前布局。
+        // HomeSettings.setLayout 写 KV + 推 StateFlow，首页立即重组，无需重启。
+        preset.homeLayout?.let { HomeSettings.setLayout(it) }
+
+        // 字体档位 + 动画速度：包里写了才动。字体档位是 EffectsState 的 fontStep（小/标准/大，
+        // 决定全局字体缩放），控制面字体是 ControlThemeStore 的 fontScale（胶囊/卡片字号）；
+        // 两个都写，整套字体跟着主题走。档位按 scale 就近换算：<=0.95 小，>=1.1 大，其余标准。
+        preset.fontScale?.let { scale ->
+            ControlThemeStore.setFontScale(scale)
+            EffectsState.setFontStep(
+                when {
+                    scale <= 0.95f -> EffectsState.FONT_SMALL
+                    scale >= 1.1f -> EffectsState.FONT_LARGE
+                    else -> EffectsState.FONT_STANDARD
+                },
+            )
+        }
+        preset.animSpeed?.let { EffectsState.setAnimSpeed(it) }
 
         // 记住上次选中的预设 id（可选，便于 UI 高亮）
         com.github.tvbox.osc.util.KV.put("theme_preset_id", preset.id)

@@ -3,6 +3,7 @@ package com.github.tvbox.osc.ui.theme
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import com.github.tvbox.osc.api.LocalSource
+import com.github.tvbox.osc.util.HomeSettings
 import com.github.tvbox.osc.util.KV
 import com.materialkolor.PaletteStyle
 import org.json.JSONArray
@@ -33,6 +34,18 @@ data class ThemePack(
      * 包里写了描边色就用它（0.8 透明度画出），每套包的胶囊边缘颜色跟着主题走，层级才分明。
      */
     val capsuleBorderColorArgb: Int? = null,
+    /** 胶囊配饰（全局单键）：0=不画 / 1=雪花 / 3=枫叶 / 7=烟花 / 8=气球；null = 不动。只水滴风格画得出。1.14 起星星/云朵/闪电/金鱼/可爱熊已删。 */
+    val capsuleDecoration: Int? = null,
+    /** 胶囊组水光 0..400；null = 不动。跟 capsuleStyle 配套：water 150-400、light 50-100、raised 100-150、flat 0-50。 */
+    val capsuleWaterGloss: Int? = null,
+    /** 胶囊组圆角倍率；null = 不动。 */
+    val capsuleCornerScale: Float? = null,
+    /** 胶囊组选中颜色 ARGB；null = 不动（0 = 跟主题）。 */
+    val capsuleSelectedColorArgb: Int? = null,
+    /** 胶囊组自定义强调色 ARGB；null = 不动（0 = 未设置）。 */
+    val capsuleCustomColorArgb: Int? = null,
+    /** 胶囊装饰动态开关；null = 不动。没配饰时开关不起作用。 */
+    val capsuleDecorationAnimated: Boolean? = null,
 )
 
 object ThemePackStore {
@@ -67,9 +80,9 @@ object ThemePackStore {
             val themeJson = File(dir, "theme.json")
             if (!themeJson.isFile) continue
             val preset = parseThemeJsonFile(themeJson) ?: continue
-            val (capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor) = parseCapsuleOptionsFile(themeJson)
+            val (capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor, capsuleDecoration, capsuleWaterGloss, capsuleCornerScale, capsuleSelectedColor, capsuleCustomColor, capsuleDecorationAnimated) = parseCapsuleOptionsFile(themeJson)
             val wallpaper = File(dir, "wallpaper.jpg").takeIf { it.isFile }
-            out.add(ThemePack(preset.id, preset.name, preset.subtitle, preset, wallpaper, capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor))
+            out.add(ThemePack(preset.id, preset.name, preset.subtitle, preset, wallpaper, capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor, capsuleDecoration, capsuleWaterGloss, capsuleCornerScale, capsuleSelectedColor, capsuleCustomColor, capsuleDecorationAnimated))
         }
         return out
     }
@@ -195,6 +208,22 @@ object ThemePackStore {
                 itemSpacingDp = json.optDouble("itemSpacingDp", 16.0).toFloat(),
                 contentPaddingDp = json.optDouble("contentPaddingDp", 16.0).toFloat(),
                 posterAspectRatio = parseAspectRatio(json.optString("posterAspectRatio", "2:3")),
+                // 首页布局：只认 4 个值；缺失/空串/未知值 = null，应用时不动用户当前布局。
+                homeLayout = parseHomeLayout(json.optString("homeLayout", "")),
+                // 液态玻璃开关 / 开关 / 字体 / 动画 / 卡片水光：缺失 = null，应用时不动原值。
+                glassNavbarEnabled = parseOptBoolean(json, "glassNavbarEnabled"),
+                glassControlsEnabled = parseOptBoolean(json, "glassControlsEnabled"),
+                glassDispersion = parseOptBoolean(json, "glassDispersion"),
+                reliefEnabled = parseOptBoolean(json, "reliefEnabled"),
+                curvatureEnabled = parseOptBoolean(json, "curvatureEnabled"),
+                curvatureOutward = parseOptBoolean(json, "curvatureOutward"),
+                fontScale = if (json.has("fontScale")) json.optDouble("fontScale", 1.0).toFloat() else null,
+                animSpeed = parseAnimSpeed(json.optInt("animSpeed", -1)),
+                cardWaterGloss = if (json.has("cardWaterGloss")) {
+                    json.optInt("cardWaterGloss", -1).let { if (it in 0..400) it else null }
+                } else {
+                    null
+                },
             )
         } catch (e: Exception) {
             null
@@ -213,17 +242,43 @@ object ThemePackStore {
         }
     }
 
+    /** 首页布局 "horizontal"|"vertical"|"simple"|"carousel" → HomeLayout；缺失/空串/未知值返回 null（应用时不动）。 */
+    private fun parseHomeLayout(raw: String): HomeSettings.HomeLayout? {
+        return when (raw.trim().lowercase()) {
+            "horizontal" -> HomeSettings.HomeLayout.Horizontal
+            "vertical" -> HomeSettings.HomeLayout.Vertical
+            "simple" -> HomeSettings.HomeLayout.Simple
+            "carousel" -> HomeSettings.HomeLayout.Carousel
+            else -> null
+        }
+    }
+
+    /** 可选布尔字段：缺失 = null（应用时不动）；写了 true/false 就按包的来。 */
+    private fun parseOptBoolean(json: JSONObject, key: String): Boolean? =
+        if (json.has(key)) json.optBoolean(key, false) else null
+
+    /** 动画速度 0 关 / 1 慢 / 2 标准 / 3 快；缺失或越界 = null（应用时不动）。 */
+    private fun parseAnimSpeed(raw: Int): Int? = if (raw in 0..3) raw else null
+
     /**
      * 3.20 theme.json 里的胶囊字段（可选，ThemePreset 不装它们——那是主题色结构，胶囊风格是控制主题的）。
-     * capsuleStyle 只认 "water"/"light"/"raised"，其他值当没写；capsuleBaseColor / capsuleFontColor /
-     * capsuleBorderColor 是 "#…" hex，解析失败当没写。四个都缺失 = 老包，返回全 null，应用时不动原值。
+     * capsuleStyle 只认 "water"/"light"/"raised"/"deep_button"/"flat_button"，其他值当没写；
+     * capsuleBaseColor / capsuleFontColor / capsuleBorderColor 是 "#…" hex，解析失败当没写；
+     * capsuleDecoration 只认 0/1/3/7/8（1.14 白名单，其余归一到不画）；胶囊水光 0..400、
+     * 胶囊圆角倍率 float、选中色/强调色 "#…" hex、装饰动态 bool。任一缺失 = null，应用时不动原值。
      */
-    /** 胶囊包选项：风格 / 底色 / 字色 / 描边色（任一为 null = 包里没写，应用时不动原值）。 */
+    /** 胶囊包选项：风格 / 底色 / 字色 / 描边色 / 配饰 / 胶囊水光 / 胶囊圆角倍率 / 选中色 / 强调色 / 装饰动态（任一为 null = 包里没写，应用时不动原值）。 */
     data class CapsuleOptions(
         val style: String?,
         val baseColor: Int?,
         val fontColor: Int?,
         val borderColor: Int?,
+        val decoration: Int?,
+        val capsuleWaterGloss: Int?,
+        val capsuleCornerScale: Float?,
+        val selectedColor: Int?,
+        val customColor: Int?,
+        val decorationAnimated: Boolean?,
     )
 
     fun parseCapsuleOptions(json: JSONObject): CapsuleOptions {
@@ -247,14 +302,40 @@ object ThemePackStore {
         } catch (e: Exception) {
             null
         }
-        return CapsuleOptions(style, baseColor, fontColor, borderColor)
+        // 配饰只认 1.14 白名单（0 不画 / 1 雪花 / 3 枫叶 / 7 烟花 / 8 气球）；星星/云朵/闪电/
+        // 金鱼/可爱熊已删，写了也当没写（normalizeDecoration 会归一到不画，这里直接 null）。
+        val decoration: Int? = if (!json.has("capsuleDecoration")) null else {
+            val d = json.optInt("capsuleDecoration", -1)
+            if (d == 0 || d == 1 || d == 3 || d == 7 || d == 8) d else null
+        }
+        val capsuleWaterGloss: Int? = if (!json.has("capsuleWaterGloss")) null else {
+            val v = json.optInt("capsuleWaterGloss", -1)
+            if (v in 0..400) v else null
+        }
+        val capsuleCornerScale: Float? = if (!json.has("capsuleCornerScale")) null else {
+            json.optDouble("capsuleCornerScale", -1.0).toFloat().let { if (it in 0f..2f) it else null }
+        }
+        val selectedColor: Int? = try {
+            val raw = json.optString("capsuleSelectedColor", "").trim()
+            if (raw.isEmpty()) null else AndroidColor.parseColor(raw)
+        } catch (e: Exception) {
+            null
+        }
+        val customColor: Int? = try {
+            val raw = json.optString("capsuleCustomColor", "").trim()
+            if (raw.isEmpty()) null else AndroidColor.parseColor(raw)
+        } catch (e: Exception) {
+            null
+        }
+        val decorationAnimated: Boolean? = if (json.has("capsuleDecorationAnimated")) json.optBoolean("capsuleDecorationAnimated", true) else null
+        return CapsuleOptions(style, baseColor, fontColor, borderColor, decoration, capsuleWaterGloss, capsuleCornerScale, selectedColor, customColor, decorationAnimated)
     }
 
     fun parseCapsuleOptionsFile(file: File): CapsuleOptions {
         return try {
             parseCapsuleOptions(JSONObject(file.readText()))
         } catch (e: Exception) {
-            CapsuleOptions(null, null, null, null)
+            CapsuleOptions(null, null, null, null, null, null, null, null, null, null)
         }
     }
 
@@ -287,7 +368,7 @@ object ThemePackStore {
 
     private fun importFromFiles(themeJson: File, wallpaper: File, context: Context): ThemePack? {
         val preset = parseThemeJsonFile(themeJson) ?: return null
-        val (capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor) = parseCapsuleOptionsFile(themeJson)
+        val (capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor, capsuleDecoration, capsuleWaterGloss, capsuleCornerScale, capsuleSelectedColor, capsuleCustomColor, capsuleDecorationAnimated) = parseCapsuleOptionsFile(themeJson)
         val dir = packDir(context, preset.id)
         return try {
             dir.mkdirs()
@@ -306,6 +387,12 @@ object ThemePackStore {
                 capsuleBaseColor,
                 capsuleFontColor,
                 capsuleBorderColor,
+                capsuleDecoration,
+                capsuleWaterGloss,
+                capsuleCornerScale,
+                capsuleSelectedColor,
+                capsuleCustomColor,
+                capsuleDecorationAnimated,
             )
         } catch (e: Exception) {
             null
@@ -379,6 +466,14 @@ object ThemePackStore {
         pack.capsuleBorderColorArgb?.let { argb ->
             ControlThemeStore.setGroupBorderColorArgb(ControlGroup.CAPSULE, argb)
         }
+        // 胶囊配饰同款：包里写了才换（全局单键；只水滴风格画得出）。没写不动。
+        pack.capsuleDecoration?.let { ControlThemeStore.setCapsuleDecoration(it) }
+        // 胶囊水光 / 胶囊圆角倍率 / 选中色 / 强调色 / 装饰动态：包里写了才换，没写不动。
+        pack.capsuleWaterGloss?.let { ControlThemeStore.setGroupWaterGloss(ControlGroup.CAPSULE, it) }
+        pack.capsuleCornerScale?.let { ControlThemeStore.setGroupCornerScale(ControlGroup.CAPSULE, it) }
+        pack.capsuleSelectedColorArgb?.let { ControlThemeStore.setGroupSelectedContentColorArgb(ControlGroup.CAPSULE, it) }
+        pack.capsuleCustomColorArgb?.let { ControlThemeStore.setGroupCustomColorArgb(ControlGroup.CAPSULE, it) }
+        pack.capsuleDecorationAnimated?.let { ControlThemeStore.setCapsuleDecorationAnimated(it) }
         // r485：包里带壁纸图时也别动视频壁纸——用户特意设的视频，换主题包不该悄悄清掉
         // （applyLocal 会删视频文件，删了找不回来）。有视频在位时跳过包壁纸，只套主题参数；
         // 没视频时照旧套用包壁纸。图片壁纸不受影响（包图顶掉旧图是原来的意思）。
