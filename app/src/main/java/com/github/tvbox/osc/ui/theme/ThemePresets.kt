@@ -60,12 +60,22 @@ object ThemePresets {
         // 36 套预设立体值已从 2.02 恢复原值。2.12：空间曲率同
         // 样跟主题（各主题曲率 = 立体值/2），曲率开关关时不显示。）
         // 3.09 更正：这 5 项写的是原主题那份（EffectsState + 旧 KV），是总开关
-        // 关时的兜底来源，切主题/包时原值跟着变；不许写随心所欲那份（control_ 键）。
+        // 关时的兜底来源，切主题/包时原值跟着变。
         EffectsState.setReliefProfile(preset.reliefProfile)
         EffectsState.setCardElevationDp(preset.elevation)
         EffectsState.setCurvature(preset.curvature)
         EffectsState.setLightBrightness(preset.lightBrightness)
         EffectsState.setCornerScale(preset.cornerScale)
+        // 2026-12-02 用户拍板：主题包也管这 5 项。3.09 那条“不许写随心所欲那份”作废——
+        // 总开关开着时渲染读 control_ 那份，只写原主题那份换包也看不见；所以这里同时写
+        // control_ 那份。代价：切主题/包会覆盖用户在百变控件里手动调的这 5 项值（开关位
+        // reliefEnabled/curvatureEnabled 不动，用户关掉的浮雕/曲面仍保持关）。快照升到 v4，
+        // 同时存这 5 项 control_ 值，还原时一并写回。
+        ControlThemeStore.setReliefProfile(preset.reliefProfile)
+        ControlThemeStore.setReliefMagnitude(preset.elevation)
+        ControlThemeStore.setCurvature(preset.curvature)
+        ControlThemeStore.setLightBrightness(preset.lightBrightness)
+        ControlThemeStore.setCornerScale(preset.cornerScale)
         EffectsState.setHighTransparencyLevel(preset.highTransparency)
         EffectsState.setPosterTransparencyLevel(preset.posterTransparency)
         EffectsState.setAmbientLevel(preset.ambientLevel)
@@ -106,6 +116,8 @@ object ThemePresets {
     // 曲率不动（保持当前值）。
     // 布局字段加入后升到 v3，末尾追加 5 段布局值；v1/v2 旧快照仍可还原，
     // 布局不动（保持当前值）。
+    // 2026-12-02 升到 v4，末尾追加 5 段 control_ 值（浮雕 profile / 浮雕滑杆 /
+    // 曲面 / 光感 / 圆角）；v1/v2/v3 旧快照仍可还原，control_ 保持当前值。
 
     fun hasSnapshot(): Boolean =
         com.github.tvbox.osc.util.KV.contains(SNAPSHOT_KEY)
@@ -115,7 +127,7 @@ object ThemePresets {
         val fx = EffectsState.config
         val glass = LiquidGlassState.config
         val raw = listOf(
-            "v3",
+            "v4",
             theme.source.toString(),
             theme.mode.toString(),
             theme.seedArgb.toString(),
@@ -148,6 +160,13 @@ object ThemePresets {
             fx.gridItemSpacingDp.toString(),
             fx.gridContentPaddingDp.toString(),
             fx.posterAspectRatio.toString(),
+            // v4：control_ 5 项（浮雕 profile / 浮雕滑杆 / 曲面 / 光感 / 圆角），
+            // 直接读 ControlThemeStore.config（不走 fx.config，避免总开关关时读到原主题那份）。
+            ControlThemeStore.config.reliefProfile.toString(),
+            ControlThemeStore.config.reliefMagnitude.toString(),
+            ControlThemeStore.config.curvature.toString(),
+            ControlThemeStore.config.lightBrightness.toString(),
+            ControlThemeStore.config.cornerScale.toString(),
         ).joinToString("|")
         com.github.tvbox.osc.util.KV.put(SNAPSHOT_KEY, raw)
     }
@@ -158,16 +177,23 @@ object ThemePresets {
         val raw: String = com.github.tvbox.osc.util.KV.get(SNAPSHOT_KEY, "")
         if (raw.isEmpty()) return null
         val p = raw.split("|")
-        // v3 = 32 段（末尾 5 段布局）；v2 = 27 段（末尾曲率）；v1 = 26 段（无曲率，曲率保持当前值）。
-        if ((p.size != 26 && p.size != 27 && p.size != 32) || (p[0] != "v1" && p[0] != "v2" && p[0] != "v3")) return null
-        val snapshotCurvature = if (p.size == 27 || p.size == 32) p[26].toInt() else EffectsState.config.curvature
-        // v3 才有布局段；旧快照布局保持当前值。
+        // v4 = 37 段（末尾 5 段 control_）；v3 = 32 段（末尾 5 段布局）；v2 = 27 段（末尾曲率）；v1 = 26 段（无曲率，曲率保持当前值）。
+        if ((p.size != 26 && p.size != 27 && p.size != 32 && p.size != 37) || (p[0] != "v1" && p[0] != "v2" && p[0] != "v3" && p[0] != "v4")) return null
+        val snapshotCurvature = if (p.size == 27 || p.size == 32 || p.size == 37) p[26].toInt() else EffectsState.config.curvature
+        // v3/v4 才有布局段；旧快照布局保持当前值。
         val fx = EffectsState.config
-        val snapshotColumnsPortrait = if (p.size == 32) p[27].toInt() else fx.gridColumnsPortrait
-        val snapshotColumnsLandscape = if (p.size == 32) p[28].toInt() else fx.gridColumnsLandscape
-        val snapshotItemSpacing = if (p.size == 32) p[29].toFloat() else fx.gridItemSpacingDp
-        val snapshotContentPadding = if (p.size == 32) p[30].toFloat() else fx.gridContentPaddingDp
-        val snapshotAspectRatio = if (p.size == 32) p[31].toFloat() else fx.posterAspectRatio
+        val snapshotColumnsPortrait = if (p.size == 32 || p.size == 37) p[27].toInt() else fx.gridColumnsPortrait
+        val snapshotColumnsLandscape = if (p.size == 32 || p.size == 37) p[28].toInt() else fx.gridColumnsLandscape
+        val snapshotItemSpacing = if (p.size == 32 || p.size == 37) p[29].toFloat() else fx.gridItemSpacingDp
+        val snapshotContentPadding = if (p.size == 32 || p.size == 37) p[30].toFloat() else fx.gridContentPaddingDp
+        val snapshotAspectRatio = if (p.size == 32 || p.size == 37) p[31].toFloat() else fx.posterAspectRatio
+        // v4 才有 control_ 5 项段；旧快照 control_ 保持当前值。
+        val ct = ControlThemeStore.config
+        val snapshotControlReliefProfile = if (p.size == 37) p[32].toInt() else ct.reliefProfile
+        val snapshotControlReliefMagnitude = if (p.size == 37) p[33].toFloat() else ct.reliefMagnitude
+        val snapshotControlCurvature = if (p.size == 37) p[34].toInt() else ct.curvature
+        val snapshotControlLightBrightness = if (p.size == 37) p[35].toInt() else ct.lightBrightness
+        val snapshotControlCornerScale = if (p.size == 37) p[36].toFloat() else ct.cornerScale
         return try {
             AppThemeState.setSource(p[1].toInt())
             AppThemeState.setMode(p[2].toInt())
@@ -175,10 +201,11 @@ object ThemePresets {
             AppThemeState.setStyle(PaletteStyle.valueOf(p[4]))
             AppThemeState.setPureBlack(p[5].toBoolean())
             AppThemeState.setTextColor(p[6].toInt())
-            // 3.09 更正：快照还原照常写回原主题那份（总开关关时的兜底），不写随心所欲那份。
+            // 2026-12-02：3.09 那条“不写随心所欲那份”作废——主题包也写 control_ 那份后，
+            // v4 快照还原时一并写回 control_；旧快照没有 control_ 段，保持当前值。
             EffectsState.setReliefProfile(p[7].toInt())
             EffectsState.setCardElevationDp(p[8].toFloat())
-            if (p.size == 27 || p.size == 32) EffectsState.setCurvature(snapshotCurvature)
+            if (p.size == 27 || p.size == 32 || p.size == 37) EffectsState.setCurvature(snapshotCurvature)
             EffectsState.setLightBrightness(p[9].toInt())
             EffectsState.setCornerScale(p[10].toFloat())
             EffectsState.setHighTransparencyLevel(p[11].toInt())
@@ -187,7 +214,14 @@ object ThemePresets {
             EffectsState.setFrostedLevel(p[14].toInt())
             EffectsState.setWallpaperLevel(p[15].toInt())
             EffectsState.setDetailVeilLevel(p[16].toInt())
-            if (p.size == 32) {
+            if (p.size == 37) {
+                ControlThemeStore.setReliefProfile(snapshotControlReliefProfile)
+                ControlThemeStore.setReliefMagnitude(snapshotControlReliefMagnitude)
+                ControlThemeStore.setCurvature(snapshotControlCurvature)
+                ControlThemeStore.setLightBrightness(snapshotControlLightBrightness)
+                ControlThemeStore.setCornerScale(snapshotControlCornerScale)
+            }
+            if (p.size == 32 || p.size == 37) {
                 EffectsState.setGridColumnsPortrait(snapshotColumnsPortrait)
                 EffectsState.setGridColumnsLandscape(snapshotColumnsLandscape)
                 EffectsState.setGridItemSpacingDp(snapshotItemSpacing)

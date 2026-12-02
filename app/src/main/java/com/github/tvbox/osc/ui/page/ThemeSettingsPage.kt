@@ -351,6 +351,13 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                                 ControlThemeStore.setGroupBaseColorArgb(ControlGroup.CAPSULE, ControlTheme.RES_CHIP_BASE_ARGB)
                                 ControlThemeStore.setGroupFontColorArgb(ControlGroup.CAPSULE, 0)
                                 ControlThemeStore.setGroupBorderColorArgb(ControlGroup.CAPSULE, 0)
+                                // 主题包也写 control_ 那份（2026-12-02 用户拍板），切回默认时把这 5 项也复位到
+                                // 内置默认，否则上套包的浮雕/曲面/光感/圆角留在默认主题上；开关位不动。
+                                ControlThemeStore.setReliefProfile(EffectsState.DEFAULT_RELIEF_PROFILE)
+                                ControlThemeStore.setReliefMagnitude(EffectsState.DEFAULT_CARD_ELEVATION_DP)
+                                ControlThemeStore.setCurvature(EffectsState.DEFAULT_CURVATURE)
+                                ControlThemeStore.setLightBrightness(EffectsState.DEFAULT_LIGHT_BRIGHTNESS)
+                                ControlThemeStore.setCornerScale(1.0f)
                             }
                             AppThemeState.setSource(ThemeSource.SYSTEM)
                         },
@@ -364,7 +371,8 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
                             onClick = {
                                 ThemePresets.restoreSnapshot()?.let { snapshot ->
-                                    // 3.09：浮雕 / 曲面 / 光感 / 圆角已归百变控件，快照不再还原它们。
+                                    // 2026-12-02：主题包也写 control_ 那份后，快照 v4 起还原时一并写回 control_；
+                                    // 这里只同步本页滑杆，那 5 项的滑杆在百变控件里，会自己跟随。
                                     highValue = snapshot.highTransparency.toFloat()
                                     posterValue = snapshot.posterTransparency.toFloat()
                                     ambientValue = snapshot.ambientLevel.toFloat()
