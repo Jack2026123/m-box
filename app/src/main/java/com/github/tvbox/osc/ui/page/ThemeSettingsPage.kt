@@ -340,6 +340,8 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                         // 3.17：36 套已删，默认主题常显（系统默认，不属于任何套）。
                         onSelectDefault = {
                             ThemePackStore.clearCurrent()
+                            // 切回默认主题时把包壁纸也清掉，否则导入包的壁纸会一直留着（去不干净）。
+                            com.github.tvbox.osc.ui.theme.WallpaperStore.clear()
                             AppThemeState.setSource(ThemeSource.SYSTEM)
                         },
                         defaultSelected = config.source != ThemeSource.CUSTOM,

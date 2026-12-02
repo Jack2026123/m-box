@@ -32,20 +32,21 @@ object AiSkillPack {
     private const val TEXT_FILE = "pack.txt"
     private const val BUNDLED_VERSION = "ai_builtin_skill_version"
 
-    /** 内置两份技能首次使用时落一份到私有目录；之后与用户上传包走同一分诊和 read_skill 路。 */
+    /** 内置三份技能首次使用时落一份到私有目录；之后与用户上传包走同一分诊和 read_skill 路。 */
     @Synchronized
     fun ensureBundled(context: Context) {
-        if (KV.get(BUNDLED_VERSION, 0) >= 1) return
+        if (KV.get(BUNDLED_VERSION, 0) >= 2) return
         val packs = listOf(
             "py_spider_v952.zip" to "内置_v9.5.2_OneNav_Agent.zip",
             "tvbox_skill_book.zip" to "内置_写源技能书.zip",
+            "avbox_source_writing.zip" to "内置_AVBox写源技能包.zip",
         )
         try {
             for ((asset, displayName) in packs) {
                 val bytes = context.assets.open("ai_skill/$asset").use { it.readBytes() }
                 addPack(context, displayName, bytes)
             }
-            KV.put(BUNDLED_VERSION, 1)
+            KV.put(BUNDLED_VERSION, 2)
         } catch (ignored: Throwable) {
         }
     }
