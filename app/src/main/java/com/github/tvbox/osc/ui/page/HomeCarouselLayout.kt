@@ -52,6 +52,7 @@ import com.github.tvbox.osc.ui.components.ImagePalette
 import com.github.tvbox.osc.ui.components.PosterSize
 import com.github.tvbox.osc.ui.components.VodPoster
 import com.github.tvbox.osc.ui.theme.ControlThemeStore
+import com.github.tvbox.osc.ui.theme.EffectsState
 import com.github.tvbox.osc.util.LOG
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -235,7 +236,7 @@ private fun CarouselHero(
                         this.alpha = alpha
                     }
                     .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
+                    .aspectRatio(EffectsState.config.posterAspectRatio)
                     .clip(RoundedCornerShape(16.dp))
                     .clickable { onCardClick(video) },
             ) {

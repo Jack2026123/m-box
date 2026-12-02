@@ -30,6 +30,12 @@ data class ThemePreset(
     val glassBlurDp: Float,
     val glassDistortionDp: Float,
     val glassTranslucency: Float,
+    // —— 布局 ——
+    val gridColumnsPortrait: Int,   // 0 = 跟 WindowSize
+    val gridColumnsLandscape: Int,  // 0 = 跟 WindowSize
+    val itemSpacingDp: Float,       // 海报行间距 dp
+    val contentPaddingDp: Float,    // 页面横向边距 + 顶部边距 dp
+    val posterAspectRatio: Float,   // 海报宽高比（宽 / 高），2:3 = 0.667
 )
 
 object ThemePresets {
@@ -74,6 +80,14 @@ object ThemePresets {
         LiquidGlassState.setTranslucency(preset.glassTranslucency)
         LiquidGlassState.setDispersion(true)
 
+        // 布局：写原主题那份（EffectsState）。百变控件不管布局这 5 项，
+        // 换包即变，总开关开着也不挡（见 EffectsState.config 的注释）。
+        EffectsState.setGridColumnsPortrait(preset.gridColumnsPortrait)
+        EffectsState.setGridColumnsLandscape(preset.gridColumnsLandscape)
+        EffectsState.setGridItemSpacingDp(preset.itemSpacingDp)
+        EffectsState.setGridContentPaddingDp(preset.contentPaddingDp)
+        EffectsState.setPosterAspectRatio(preset.posterAspectRatio)
+
         // 记住上次选中的预设 id（可选，便于 UI 高亮）
         com.github.tvbox.osc.util.KV.put("theme_preset_id", preset.id)
     }
@@ -90,6 +104,8 @@ object ThemePresets {
 
     // 2.12：快照升到 v2，末尾追加空间曲率；v1 快照（26 段）仍可还原，
     // 曲率不动（保持当前值）。
+    // 布局字段加入后升到 v3，末尾追加 5 段布局值；v1/v2 旧快照仍可还原，
+    // 布局不动（保持当前值）。
 
     fun hasSnapshot(): Boolean =
         com.github.tvbox.osc.util.KV.contains(SNAPSHOT_KEY)
@@ -99,7 +115,7 @@ object ThemePresets {
         val fx = EffectsState.config
         val glass = LiquidGlassState.config
         val raw = listOf(
-            "v2",
+            "v3",
             theme.source.toString(),
             theme.mode.toString(),
             theme.seedArgb.toString(),
@@ -126,6 +142,12 @@ object ThemePresets {
             glass.translucency.toString(),
             glass.dispersion.toString(),
             fx.curvature.toString(),
+            // v3：布局 5 段（列数竖屏 / 列数横屏 / 行间距 / 边距 / 海报比例）。
+            fx.gridColumnsPortrait.toString(),
+            fx.gridColumnsLandscape.toString(),
+            fx.gridItemSpacingDp.toString(),
+            fx.gridContentPaddingDp.toString(),
+            fx.posterAspectRatio.toString(),
         ).joinToString("|")
         com.github.tvbox.osc.util.KV.put(SNAPSHOT_KEY, raw)
     }
@@ -136,9 +158,16 @@ object ThemePresets {
         val raw: String = com.github.tvbox.osc.util.KV.get(SNAPSHOT_KEY, "")
         if (raw.isEmpty()) return null
         val p = raw.split("|")
-        // v2 = 27 段（末尾曲率）；v1 = 26 段（无曲率，曲率保持当前值）。
-        if ((p.size != 26 && p.size != 27) || (p[0] != "v1" && p[0] != "v2")) return null
-        val snapshotCurvature = if (p.size == 27) p[26].toInt() else EffectsState.config.curvature
+        // v3 = 32 段（末尾 5 段布局）；v2 = 27 段（末尾曲率）；v1 = 26 段（无曲率，曲率保持当前值）。
+        if ((p.size != 26 && p.size != 27 && p.size != 32) || (p[0] != "v1" && p[0] != "v2" && p[0] != "v3")) return null
+        val snapshotCurvature = if (p.size == 27 || p.size == 32) p[26].toInt() else EffectsState.config.curvature
+        // v3 才有布局段；旧快照布局保持当前值。
+        val fx = EffectsState.config
+        val snapshotColumnsPortrait = if (p.size == 32) p[27].toInt() else fx.gridColumnsPortrait
+        val snapshotColumnsLandscape = if (p.size == 32) p[28].toInt() else fx.gridColumnsLandscape
+        val snapshotItemSpacing = if (p.size == 32) p[29].toFloat() else fx.gridItemSpacingDp
+        val snapshotContentPadding = if (p.size == 32) p[30].toFloat() else fx.gridContentPaddingDp
+        val snapshotAspectRatio = if (p.size == 32) p[31].toFloat() else fx.posterAspectRatio
         return try {
             AppThemeState.setSource(p[1].toInt())
             AppThemeState.setMode(p[2].toInt())
@@ -149,7 +178,7 @@ object ThemePresets {
             // 3.09 更正：快照还原照常写回原主题那份（总开关关时的兜底），不写随心所欲那份。
             EffectsState.setReliefProfile(p[7].toInt())
             EffectsState.setCardElevationDp(p[8].toFloat())
-            if (p.size == 27) EffectsState.setCurvature(snapshotCurvature)
+            if (p.size == 27 || p.size == 32) EffectsState.setCurvature(snapshotCurvature)
             EffectsState.setLightBrightness(p[9].toInt())
             EffectsState.setCornerScale(p[10].toFloat())
             EffectsState.setHighTransparencyLevel(p[11].toInt())
@@ -158,6 +187,13 @@ object ThemePresets {
             EffectsState.setFrostedLevel(p[14].toInt())
             EffectsState.setWallpaperLevel(p[15].toInt())
             EffectsState.setDetailVeilLevel(p[16].toInt())
+            if (p.size == 32) {
+                EffectsState.setGridColumnsPortrait(snapshotColumnsPortrait)
+                EffectsState.setGridColumnsLandscape(snapshotColumnsLandscape)
+                EffectsState.setGridItemSpacingDp(snapshotItemSpacing)
+                EffectsState.setGridContentPaddingDp(snapshotContentPadding)
+                EffectsState.setPosterAspectRatio(snapshotAspectRatio)
+            }
             LiquidGlassState.setNavbarEnabled(p[20].toBoolean())
             LiquidGlassState.setControlsEnabled(p[21].toBoolean())
             LiquidGlassState.setBlurDp(p[22].toFloat())
@@ -186,6 +222,11 @@ object ThemePresets {
                 glassBlurDp = p[22].toFloat(),
                 glassDistortionDp = p[23].toFloat(),
                 glassTranslucency = p[24].toFloat(),
+                gridColumnsPortrait = snapshotColumnsPortrait,
+                gridColumnsLandscape = snapshotColumnsLandscape,
+                itemSpacingDp = snapshotItemSpacing,
+                contentPaddingDp = snapshotContentPadding,
+                posterAspectRatio = snapshotAspectRatio,
             )
         } catch (e: Exception) {
             null

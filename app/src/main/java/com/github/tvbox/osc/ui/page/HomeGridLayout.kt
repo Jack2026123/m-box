@@ -86,6 +86,7 @@ import com.github.tvbox.osc.ui.components.VodCard
 import com.github.tvbox.osc.ui.components.VodCardStyle
 import com.github.tvbox.osc.ui.components.posterElementId
 import com.github.tvbox.osc.ui.components.posterElementIdByPosition
+import com.github.tvbox.osc.ui.theme.EffectsState
 import com.github.tvbox.osc.util.HomeSettings
 import com.kyant.capsule.ContinuousCapsule
 import kotlinx.coroutines.CoroutineScope
@@ -107,10 +108,6 @@ private val HomeFilterChipFitSlack = 2.dp
 private val HomeFilterChipPadding = 14.dp
 
 private val HomeFilterChipEqualWidthMaxWidth = 600.dp
-
-private val HomeGridItemSpacing = 16.dp
-
-private val HomeGridContentTopPadding = 16.dp
 
 private const val HomeGridSkeletonCount = 18
 
@@ -280,7 +277,11 @@ fun HomeGridLayout(
             val tabPartition = partitions.firstOrNull { it.sort.id == tabId }
             val tabGridState = gridStates.getOrPut(tabId) { LazyGridState() }
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val gridColumns = columnCount ?: WindowSize.gridColumns(
+            // 布局跟主题包走：列数优先级 = 用户点按 > 包里定死（非 0）> WindowSize 按屏宽算；
+            // 横竖屏按实际可用区域判（maxWidth > maxHeight），分屏也成立。
+            val layout = EffectsState.config
+            val packColumns = if (maxWidth > maxHeight) layout.gridColumnsLandscape else layout.gridColumnsPortrait
+            val gridColumns = columnCount ?: packColumns.takeIf { it > 0 } ?: WindowSize.gridColumns(
                 availableWidthDp = (maxWidth - 32.dp - navStart - navEnd).value.toInt(),
                 minColumns = 3,
             )
@@ -295,13 +296,13 @@ fun HomeGridLayout(
                         onRefresh = { vm.reload() },
                     ),
                 contentPadding = PaddingValues(
-                    start = 16.dp + navStart,
-                    end = 16.dp + navEnd,
-                    top = HomeGridContentTopPadding,
+                    start = layout.gridContentPaddingDp.dp + navStart,
+                    end = layout.gridContentPaddingDp.dp + navEnd,
+                    top = layout.gridContentPaddingDp.dp,
                     bottom = 56.dp + contentPadding.calculateBottomPadding(),
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(HomeGridItemSpacing),
+                verticalArrangement = Arrangement.spacedBy(layout.gridItemSpacingDp.dp),
             ) {
                 when (tabPartition?.state) {
                     null -> if (sorts.isEmpty()) {
@@ -457,7 +458,7 @@ private fun HomeGridSkeleton(titleLine: Dp) {
         SkeletonBox(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
+                .aspectRatio(EffectsState.config.posterAspectRatio)
                 .clip(RoundedCornerShape(16.dp)),
             shape = RoundedCornerShape(16.dp),
         )

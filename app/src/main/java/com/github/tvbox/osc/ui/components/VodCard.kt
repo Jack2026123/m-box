@@ -94,7 +94,7 @@ fun VodCard(
                 suppressRelief = controlThemeManaged && !ControlThemeStore.shouldDrawOriginalStyle(),
                 effects = posterEffects,
             ) {
-                Box(modifier = Modifier.aspectRatio(2f / 3f)) {
+                Box(modifier = Modifier.aspectRatio(EffectsState.config.posterAspectRatio)) {
                     VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en, onImage = posterImageLoaded, warp = true, effects = posterEffects, modifier = Modifier.graphicsLayer { alpha = posterAlpha })
                     RatingBadge(video, Modifier.align(Alignment.TopEnd))
                 }
@@ -147,7 +147,7 @@ fun VodCard(
         warp = true,
         effects = posterEffects,
     ) {
-        Box(modifier = Modifier.aspectRatio(2f / 3f)) {
+        Box(modifier = Modifier.aspectRatio(EffectsState.config.posterAspectRatio)) {
             VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en, onImage = posterImageLoaded, warp = true, effects = posterEffects, modifier = Modifier.graphicsLayer { alpha = posterAlpha })
             Box(
                 modifier = Modifier

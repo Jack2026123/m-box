@@ -25,6 +25,14 @@ data class ThemePack(
     val capsuleStyle: String? = null,
     /** 3.20 胶囊组底色 ARGB；null = 包里没写，应用时不动原值。 */
     val capsuleBaseColorArgb: Int? = null,
+    /** 胶囊组字色 ARGB；null = 包里没写，应用时不动原值（默认白字）。 */
+    val capsuleFontColorArgb: Int? = null,
+    /**
+     * 胶囊描边颜色 ARGB；null = 包里没写，应用时不动原值（走默认 res 描边 #9B9FD0 24%）。
+     * 胶囊底只画 0.15 透明度，底色几乎看不出差别，描边才是胶囊层与背景的分界线；
+     * 包里写了描边色就用它（0.8 透明度画出），每套包的胶囊边缘颜色跟着主题走，层级才分明。
+     */
+    val capsuleBorderColorArgb: Int? = null,
 )
 
 object ThemePackStore {
@@ -59,9 +67,9 @@ object ThemePackStore {
             val themeJson = File(dir, "theme.json")
             if (!themeJson.isFile) continue
             val preset = parseThemeJsonFile(themeJson) ?: continue
-            val (capsuleStyle, capsuleBaseColor) = parseCapsuleOptionsFile(themeJson)
+            val (capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor) = parseCapsuleOptionsFile(themeJson)
             val wallpaper = File(dir, "wallpaper.jpg").takeIf { it.isFile }
-            out.add(ThemePack(preset.id, preset.name, preset.subtitle, preset, wallpaper, capsuleStyle, capsuleBaseColor))
+            out.add(ThemePack(preset.id, preset.name, preset.subtitle, preset, wallpaper, capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor))
         }
         return out
     }
@@ -181,18 +189,44 @@ object ThemePackStore {
                 glassBlurDp = json.optDouble("glassBlurDp", 0.0).toFloat(),
                 glassDistortionDp = json.optDouble("glassDistortionDp", 0.0).toFloat(),
                 glassTranslucency = json.optDouble("glassTranslucency", 0.0).toFloat(),
+                // 布局：缺失 = 现行值（列数 0 跟 WindowSize、间距/边距 16、海报 2:3），老包照常能用。
+                gridColumnsPortrait = json.optInt("gridColumnsPortrait", 0),
+                gridColumnsLandscape = json.optInt("gridColumnsLandscape", 0),
+                itemSpacingDp = json.optDouble("itemSpacingDp", 16.0).toFloat(),
+                contentPaddingDp = json.optDouble("contentPaddingDp", 16.0).toFloat(),
+                posterAspectRatio = parseAspectRatio(json.optString("posterAspectRatio", "2:3")),
             )
         } catch (e: Exception) {
             null
         }
     }
 
+    /** 海报比例 "W:H"（如 "2:3"）→ 宽/高 float；写错或缺失落回 2:3。 */
+    private fun parseAspectRatio(raw: String): Float {
+        return try {
+            val parts = raw.trim().split(":")
+            if (parts.size != 2) return 2f / 3f
+            val ratio = parts[0].toFloat() / parts[1].toFloat()
+            if (ratio.isNaN() || ratio <= 0f) 2f / 3f else ratio
+        } catch (e: Exception) {
+            2f / 3f
+        }
+    }
+
     /**
      * 3.20 theme.json 里的胶囊字段（可选，ThemePreset 不装它们——那是主题色结构，胶囊风格是控制主题的）。
-     * capsuleStyle 只认 "water"/"light"/"raised"，其他值当没写；capsuleBaseColor 是 "#…" hex，解析失败当没写。
-     * 两个都缺失 = 老包，返回 (null, null)，应用时不动原值。
+     * capsuleStyle 只认 "water"/"light"/"raised"，其他值当没写；capsuleBaseColor / capsuleFontColor /
+     * capsuleBorderColor 是 "#…" hex，解析失败当没写。四个都缺失 = 老包，返回全 null，应用时不动原值。
      */
-    fun parseCapsuleOptions(json: JSONObject): Pair<String?, Int?> {
+    /** 胶囊包选项：风格 / 底色 / 字色 / 描边色（任一为 null = 包里没写，应用时不动原值）。 */
+    data class CapsuleOptions(
+        val style: String?,
+        val baseColor: Int?,
+        val fontColor: Int?,
+        val borderColor: Int?,
+    )
+
+    fun parseCapsuleOptions(json: JSONObject): CapsuleOptions {
         val rawStyle = json.optString("capsuleStyle", "").trim().lowercase()
         val style = if (rawStyle == ControlTheme.CAPSULE_STYLE_WATER || rawStyle == ControlTheme.CAPSULE_STYLE_LIGHT || rawStyle == ControlTheme.CAPSULE_STYLE_RAISED || rawStyle == ControlTheme.CAPSULE_STYLE_DEEP_BUTTON || rawStyle == ControlTheme.CAPSULE_STYLE_FLAT_BUTTON) rawStyle else null
         val baseColor: Int? = try {
@@ -201,14 +235,26 @@ object ThemePackStore {
         } catch (e: Exception) {
             null
         }
-        return style to baseColor
+        val fontColor: Int? = try {
+            val raw = json.optString("capsuleFontColor", "").trim()
+            if (raw.isEmpty()) null else AndroidColor.parseColor(raw)
+        } catch (e: Exception) {
+            null
+        }
+        val borderColor: Int? = try {
+            val raw = json.optString("capsuleBorderColor", "").trim()
+            if (raw.isEmpty()) null else AndroidColor.parseColor(raw)
+        } catch (e: Exception) {
+            null
+        }
+        return CapsuleOptions(style, baseColor, fontColor, borderColor)
     }
 
-    fun parseCapsuleOptionsFile(file: File): Pair<String?, Int?> {
+    fun parseCapsuleOptionsFile(file: File): CapsuleOptions {
         return try {
             parseCapsuleOptions(JSONObject(file.readText()))
         } catch (e: Exception) {
-            null to null
+            CapsuleOptions(null, null, null, null)
         }
     }
 
@@ -241,7 +287,7 @@ object ThemePackStore {
 
     private fun importFromFiles(themeJson: File, wallpaper: File, context: Context): ThemePack? {
         val preset = parseThemeJsonFile(themeJson) ?: return null
-        val (capsuleStyle, capsuleBaseColor) = parseCapsuleOptionsFile(themeJson)
+        val (capsuleStyle, capsuleBaseColor, capsuleFontColor, capsuleBorderColor) = parseCapsuleOptionsFile(themeJson)
         val dir = packDir(context, preset.id)
         return try {
             dir.mkdirs()
@@ -258,6 +304,8 @@ object ThemePackStore {
                 File(dir, "wallpaper.jpg").takeIf { it.isFile },
                 capsuleStyle,
                 capsuleBaseColor,
+                capsuleFontColor,
+                capsuleBorderColor,
             )
         } catch (e: Exception) {
             null
@@ -316,12 +364,20 @@ object ThemePackStore {
     fun applyPack(pack: ThemePack): Boolean {
         ThemePresets.apply(pack.preset)
         // 3.20 包里带胶囊字段才写胶囊组（走 ControlThemeStore 现有 setter，不直接写 KV）；
-        // 老包两个字段都是 null，原值不动。
+        // 老包字段是 null，原值不动。胶囊字色同款：包里写了才换，没写保持白字。
         pack.capsuleStyle?.let { style ->
             ControlThemeStore.setGroupCapsuleStyle(ControlGroup.CAPSULE, style)
         }
         pack.capsuleBaseColorArgb?.let { argb ->
             ControlThemeStore.setGroupBaseColorArgb(ControlGroup.CAPSULE, argb)
+        }
+        pack.capsuleFontColorArgb?.let { argb ->
+            ControlThemeStore.setGroupFontColorArgb(ControlGroup.CAPSULE, argb)
+        }
+        // 胶囊描边同款：包里写了才换，没写保持默认 res 描边。描边是胶囊层与背景的分界线，
+        // 底只画 0.15 透明度，描边色一换整排胶囊的边缘颜色就跟着主题走。
+        pack.capsuleBorderColorArgb?.let { argb ->
+            ControlThemeStore.setGroupBorderColorArgb(ControlGroup.CAPSULE, argb)
         }
         // r485：包里带壁纸图时也别动视频壁纸——用户特意设的视频，换主题包不该悄悄清掉
         // （applyLocal 会删视频文件，删了找不回来）。有视频在位时跳过包壁纸，只套主题参数；

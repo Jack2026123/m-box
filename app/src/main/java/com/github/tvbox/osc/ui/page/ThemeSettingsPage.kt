@@ -339,9 +339,19 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                         },
                         // 3.17：36 套已删，默认主题常显（系统默认，不属于任何套）。
                         onSelectDefault = {
+                            // 只有之前套过包才复位胶囊组：包会改写胶囊组颜色，不复位就留在默认主题上
+                            // （去不干净，和之前壁纸那次同类问题）；没套过包时不动，免得清掉用户在
+                            // 百变控件里自己调的颜色。复位值 = 胶囊组内置默认（水滴风格 / 深靛底 / 白字 / 默认描边）。
+                            val hadPack = ThemePackStore.currentId().isNotEmpty()
                             ThemePackStore.clearCurrent()
                             // 切回默认主题时把包壁纸也清掉，否则导入包的壁纸会一直留着（去不干净）。
                             com.github.tvbox.osc.ui.theme.WallpaperStore.clear()
+                            if (hadPack) {
+                                ControlThemeStore.setGroupCapsuleStyle(ControlGroup.CAPSULE, ControlTheme.CAPSULE_STYLE_WATER)
+                                ControlThemeStore.setGroupBaseColorArgb(ControlGroup.CAPSULE, ControlTheme.RES_CHIP_BASE_ARGB)
+                                ControlThemeStore.setGroupFontColorArgb(ControlGroup.CAPSULE, 0)
+                                ControlThemeStore.setGroupBorderColorArgb(ControlGroup.CAPSULE, 0)
+                            }
                             AppThemeState.setSource(ThemeSource.SYSTEM)
                         },
                         defaultSelected = config.source != ThemeSource.CUSTOM,

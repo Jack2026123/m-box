@@ -59,6 +59,7 @@ import com.github.tvbox.osc.ui.components.LoadState
 import com.github.tvbox.osc.ui.components.LoadStateBox
 import com.github.tvbox.osc.ui.components.VodPoster
 import com.github.tvbox.osc.ui.components.appCardShape
+import com.github.tvbox.osc.ui.theme.EffectsState
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.KV
 import com.github.tvbox.osc.util.SubscribeList
@@ -286,7 +287,7 @@ private fun CollectCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
+                .aspectRatio(EffectsState.config.posterAspectRatio)
                 .clip(RoundedCornerShape(16.dp))
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         ) {

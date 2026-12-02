@@ -36,6 +36,17 @@ data class EffectsConfig(
     val highTransparencyLevel: Int = EffectsState.DEFAULT_HIGH_TRANSPARENCY_LEVEL,
     val posterTransparencyLevel: Int = EffectsState.DEFAULT_POSTER_TRANSPARENCY_LEVEL,
     val detailVeilLevel: Int = EffectsState.DEFAULT_DETAIL_VEIL_LEVEL,
+    // —— 布局（主题包驱动；百变控件不管这 5 项，换包即变，见下面 config 的注释）——
+    /** 首页每行列数（竖屏）：0 = 跟 WindowSize（按屏宽算，最少 3 列）。 */
+    val gridColumnsPortrait: Int = EffectsState.DEFAULT_GRID_COLUMNS_PORTRAIT,
+    /** 首页每行列数（横屏）：0 = 跟 WindowSize。 */
+    val gridColumnsLandscape: Int = EffectsState.DEFAULT_GRID_COLUMNS_LANDSCAPE,
+    /** 首页海报行间距 dp。 */
+    val gridItemSpacingDp: Float = EffectsState.DEFAULT_GRID_ITEM_SPACING_DP,
+    /** 首页内容横向边距 + 顶部边距 dp。 */
+    val gridContentPaddingDp: Float = EffectsState.DEFAULT_GRID_CONTENT_PADDING_DP,
+    /** 海报宽高比（宽 / 高），2:3 = 0.667。 */
+    val posterAspectRatio: Float = EffectsState.DEFAULT_POSTER_ASPECT_RATIO,
 ) {
     /** Multiplier applied to animation durations; 0 = animations off. */
     val animFactor: Float
@@ -273,6 +284,19 @@ object EffectsState {
     /** 海报透明 default 0: posters fully opaque (the pre-73 look); 100 = poster images fully transparent (73). */
     const val DEFAULT_POSTER_TRANSPARENCY_LEVEL = 0
 
+    /** 首页列数默认 0 = 跟 WindowSize（按屏宽算，最少 3 列）；包里写 >0 才定死。 */
+    const val DEFAULT_GRID_COLUMNS_PORTRAIT = 0
+    const val DEFAULT_GRID_COLUMNS_LANDSCAPE = 0
+
+    /** 首页海报行间距默认 16dp = 现行值。 */
+    const val DEFAULT_GRID_ITEM_SPACING_DP = 16f
+
+    /** 首页内容边距默认 16dp = 现行值。 */
+    const val DEFAULT_GRID_CONTENT_PADDING_DP = 16f
+
+    /** 海报宽高比默认 2/3 = 现行 2:3。 */
+    const val DEFAULT_POSTER_ASPECT_RATIO = 2f / 3f
+
 
     /** 光感亮度 slider range 0..200 (displayed as a number). */
     val LIGHT_BRIGHTNESS_RANGE: ClosedFloatingPointRange<Float> = 0f..200f
@@ -288,6 +312,8 @@ object EffectsState {
      * （current，ThemePreset/EffectsState 原样，跟 3.07 之前一样）。
      * 读 [ControlThemeStore] 会订阅它的 state，开关一切换读这里的地方即重组；
      * 渲染处（EffectsModifiers / PressableCard / VodPoster / FloatingNavBar）一字不动。
+     * 布局 5 项（列数 / 间距 / 边距 / 海报比例）不在复制列表里——百变控件不管布局，
+     * 换主题包即变，总开关开着也不挡。
      */
     val config: EffectsConfig get() = if (ControlThemeStore.isControlThemeEnabled()) {
         current.copy(
@@ -386,6 +412,17 @@ object EffectsState {
             .coerceIn(0, 100),
         detailVeilLevel = KV.get(HawkConfig.FX_DETAIL_VEIL, DEFAULT_DETAIL_VEIL_LEVEL)
             .coerceIn(0, 100),
+        // 布局：包里没写过 = 现行值（列数 0 跟 WindowSize、间距/边距 16、海报 2:3）。
+        gridColumnsPortrait = KV.get(HawkConfig.FX_GRID_COLUMNS_PORTRAIT, DEFAULT_GRID_COLUMNS_PORTRAIT)
+            .coerceIn(0, 8),
+        gridColumnsLandscape = KV.get(HawkConfig.FX_GRID_COLUMNS_LANDSCAPE, DEFAULT_GRID_COLUMNS_LANDSCAPE)
+            .coerceIn(0, 10),
+        gridItemSpacingDp = KV.get(HawkConfig.FX_GRID_ITEM_SPACING, DEFAULT_GRID_ITEM_SPACING_DP)
+            .coerceIn(0f, 32f),
+        gridContentPaddingDp = KV.get(HawkConfig.FX_GRID_CONTENT_PADDING, DEFAULT_GRID_CONTENT_PADDING_DP)
+            .coerceIn(0f, 48f),
+        posterAspectRatio = KV.get(HawkConfig.FX_POSTER_ASPECT_RATIO, DEFAULT_POSTER_ASPECT_RATIO)
+            .coerceIn(0.4f, 2f),
     )
 
     fun setCornerScale(value: Float) {
@@ -584,5 +621,42 @@ object EffectsState {
     }
 
     fun resetPosterTransparency() = setPosterTransparencyLevel(DEFAULT_POSTER_TRANSPARENCY_LEVEL)
+
+    // —— 布局（主题包驱动；不进百变控件覆盖，换包即变）——
+
+    /** 首页列数（竖屏）：0 = 跟 WindowSize；>0 包里定死。 */
+    fun setGridColumnsPortrait(value: Int) {
+        val v = value.coerceIn(0, 8)
+        KV.put(HawkConfig.FX_GRID_COLUMNS_PORTRAIT, v)
+        current = current.copy(gridColumnsPortrait = v)
+    }
+
+    /** 首页列数（横屏）：0 = 跟 WindowSize；>0 包里定死。 */
+    fun setGridColumnsLandscape(value: Int) {
+        val v = value.coerceIn(0, 10)
+        KV.put(HawkConfig.FX_GRID_COLUMNS_LANDSCAPE, v)
+        current = current.copy(gridColumnsLandscape = v)
+    }
+
+    /** 首页海报行间距 dp。 */
+    fun setGridItemSpacingDp(value: Float) {
+        val v = value.coerceIn(0f, 32f)
+        KV.put(HawkConfig.FX_GRID_ITEM_SPACING, v)
+        current = current.copy(gridItemSpacingDp = v)
+    }
+
+    /** 首页内容横向边距 + 顶部边距 dp。 */
+    fun setGridContentPaddingDp(value: Float) {
+        val v = value.coerceIn(0f, 48f)
+        KV.put(HawkConfig.FX_GRID_CONTENT_PADDING, v)
+        current = current.copy(gridContentPaddingDp = v)
+    }
+
+    /** 海报宽高比（宽 / 高）。 */
+    fun setPosterAspectRatio(value: Float) {
+        val v = value.coerceIn(0.4f, 2f)
+        KV.put(HawkConfig.FX_POSTER_ASPECT_RATIO, v)
+        current = current.copy(posterAspectRatio = v)
+    }
 
 }

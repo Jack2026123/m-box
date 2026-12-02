@@ -714,7 +714,7 @@ internal fun PartitionSection(
                         SkeletonBox(
                             modifier = Modifier
                                 .weight(1f)
-                                .aspectRatio(2f / 3f)
+                                .aspectRatio(EffectsState.config.posterAspectRatio)
                                 .clip(RoundedCornerShape(16.dp)),
                             shape = RoundedCornerShape(16.dp),
                         )

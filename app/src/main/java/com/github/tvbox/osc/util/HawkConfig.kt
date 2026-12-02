@@ -176,6 +176,12 @@ object HawkConfig {
     const val FX_HIGH_TRANSPARENCY = "fx_high_transparency"
     const val FX_POSTER_TRANSPARENCY = "fx_poster_transparency"
     const val FX_DETAIL_VEIL = "fx_detail_veil"
+    // 主题包布局参数（列数 / 间距 / 边距 / 海报比例，见 ThemePreset；0 列数 = 跟 WindowSize）。
+    const val FX_GRID_COLUMNS_PORTRAIT = "fx_grid_columns_portrait"
+    const val FX_GRID_COLUMNS_LANDSCAPE = "fx_grid_columns_landscape"
+    const val FX_GRID_ITEM_SPACING = "fx_grid_item_spacing"
+    const val FX_GRID_CONTENT_PADDING = "fx_grid_content_padding"
+    const val FX_POSTER_ASPECT_RATIO = "fx_poster_aspect_ratio"
     // 3.07 百变控件（第一阶段地基）：控件主题 + 单按钮覆盖。
     const val CONTROL_THEME_PRESET = "control_theme_preset"
     const val CONTROL_THEME_SIZE = "control_theme_size"
