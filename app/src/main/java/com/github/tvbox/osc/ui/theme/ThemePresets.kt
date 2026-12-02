@@ -117,6 +117,35 @@ object ThemePresets {
             EffectsState.setCurvatureOutward(it)
             ControlThemeStore.setCurvatureOutward(it)
         }
+        // 2026-12-03：主题也要写组值。首页海报走 resolveElementEffects() 按组读卡片组值，
+        // 列表页（PartitionListActivity）不传 posterElementId、读全局值；只写全局不写组，
+        // 两处用的曲面/浮雕/光感/圆角就各是一套，同一主题下海报圆角对不上。
+        // 组值只迁一次（loadGroups 的 migrateGroup*），包不写组就永远是旧迁移值。
+        // 卡片组写全套 5 项 + 3 开关；胶囊组写浮雕/曲面/光感 + 3 开关，圆角倍率不写——
+        // 胶囊组圆角由包的 capsuleCornerScale 在 applyPack 里写（setGroupCornerScale），
+        // 这里再写会跟它打架。
+        ControlThemeStore.setGroupReliefProfile(ControlGroup.CARD, preset.reliefProfile)
+        ControlThemeStore.setGroupReliefMagnitude(ControlGroup.CARD, preset.elevation)
+        ControlThemeStore.setGroupCurvature(ControlGroup.CARD, preset.curvature)
+        ControlThemeStore.setGroupLightBrightness(ControlGroup.CARD, preset.lightBrightness)
+        ControlThemeStore.setGroupCornerScale(ControlGroup.CARD, preset.cornerScale)
+        ControlThemeStore.setGroupReliefProfile(ControlGroup.CAPSULE, preset.reliefProfile)
+        ControlThemeStore.setGroupReliefMagnitude(ControlGroup.CAPSULE, preset.elevation)
+        ControlThemeStore.setGroupCurvature(ControlGroup.CAPSULE, preset.curvature)
+        ControlThemeStore.setGroupLightBrightness(ControlGroup.CAPSULE, preset.lightBrightness)
+        // 开关：包里写了才动（跟全局同款条件）。
+        preset.reliefEnabled?.let {
+            ControlThemeStore.setGroupReliefEnabled(ControlGroup.CARD, it)
+            ControlThemeStore.setGroupReliefEnabled(ControlGroup.CAPSULE, it)
+        }
+        preset.curvatureEnabled?.let {
+            ControlThemeStore.setGroupCurvatureEnabled(ControlGroup.CARD, it)
+            ControlThemeStore.setGroupCurvatureEnabled(ControlGroup.CAPSULE, it)
+        }
+        preset.curvatureOutward?.let {
+            ControlThemeStore.setGroupCurvatureOutward(ControlGroup.CARD, it)
+            ControlThemeStore.setGroupCurvatureOutward(ControlGroup.CAPSULE, it)
+        }
         // 卡片组水光：包里写了才动。
         preset.cardWaterGloss?.let {
             ControlThemeStore.setGroupWaterGloss(ControlGroup.CARD, it)

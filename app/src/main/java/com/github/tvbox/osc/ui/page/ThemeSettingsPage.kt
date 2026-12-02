@@ -368,6 +368,25 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                                 EffectsState.setCurvatureEnabled(false)
                                 ControlThemeStore.setCurvatureOutward(false)
                                 EffectsState.setCurvatureOutward(false)
+                                // 2026-12-03：主题包也写组值后，切回默认要把组值也复位到内置默认，
+                                // 否则上套包的浮雕/曲面/光感/圆角还留在组里，首页海报（按组读）和
+                                // 列表页（读全局）又各是一套。卡片组复位全套 5 项 + 3 开关；
+                                // 胶囊组复位浮雕/曲面/光感 + 3 开关，圆角倍率上面已复位到 1.0f。
+                                ControlThemeStore.setGroupReliefProfile(ControlGroup.CARD, EffectsState.DEFAULT_RELIEF_PROFILE)
+                                ControlThemeStore.setGroupReliefMagnitude(ControlGroup.CARD, EffectsState.DEFAULT_CARD_ELEVATION_DP)
+                                ControlThemeStore.setGroupCurvature(ControlGroup.CARD, EffectsState.DEFAULT_CURVATURE)
+                                ControlThemeStore.setGroupLightBrightness(ControlGroup.CARD, EffectsState.DEFAULT_LIGHT_BRIGHTNESS)
+                                ControlThemeStore.setGroupCornerScale(ControlGroup.CARD, 1.0f)
+                                ControlThemeStore.setGroupReliefEnabled(ControlGroup.CARD, false)
+                                ControlThemeStore.setGroupCurvatureEnabled(ControlGroup.CARD, false)
+                                ControlThemeStore.setGroupCurvatureOutward(ControlGroup.CARD, false)
+                                ControlThemeStore.setGroupReliefProfile(ControlGroup.CAPSULE, EffectsState.DEFAULT_RELIEF_PROFILE)
+                                ControlThemeStore.setGroupReliefMagnitude(ControlGroup.CAPSULE, EffectsState.DEFAULT_CARD_ELEVATION_DP)
+                                ControlThemeStore.setGroupCurvature(ControlGroup.CAPSULE, EffectsState.DEFAULT_CURVATURE)
+                                ControlThemeStore.setGroupLightBrightness(ControlGroup.CAPSULE, EffectsState.DEFAULT_LIGHT_BRIGHTNESS)
+                                ControlThemeStore.setGroupReliefEnabled(ControlGroup.CAPSULE, false)
+                                ControlThemeStore.setGroupCurvatureEnabled(ControlGroup.CAPSULE, false)
+                                ControlThemeStore.setGroupCurvatureOutward(ControlGroup.CAPSULE, false)
                                 // 主题包也管首页布局（沉浸/普通/简约/轮播），切回默认时复位到设备默认
                                 // （平板竖排/手机沉浸），否则上套包的首页布局留在默认主题上（去不干净同类问题）。
                                 HomeSettings.resetToDefault()
