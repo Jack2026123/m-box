@@ -10,6 +10,7 @@ import com.github.tvbox.osc.player.effect.PictureEffectUnavailableReason
 import com.github.tvbox.osc.player.effect.PicturePreset
 import com.github.tvbox.osc.player.effect.PictureProfile
 import com.github.tvbox.osc.player.imagesearch.ImageSearchApi
+import com.github.tvbox.osc.player.imagesearch.ReverseImageApi
 import com.github.tvbox.osc.player.AppPlayerView
 
 class PlayerUiState {
@@ -25,6 +26,10 @@ class PlayerUiState {
     var controlsVisible: Boolean by mutableStateOf(false)
     var dragging: Boolean by mutableStateOf(false)
     var seekPreviewPositionMs: Long by mutableStateOf(0L)
+
+    // 1.77：本播放器要藏起来的按钮（controlId 集合）——小程序播放页用它
+    // 藏掉没有的（字幕/音轨/视轨），主播放器默认空集，不受影响。
+    var hiddenControlIds: Set<String> by mutableStateOf(emptySet())
 
     var seekHintVisible: Boolean by mutableStateOf(false)
     var seekHintForward: Boolean by mutableStateOf(true)
@@ -205,6 +210,8 @@ class DanmuSearchSheetState(
  * post 回主线程，仿 DanmuSearchSheet 的 DanmakuApi 回调套路）。
  * onPlayCode 由 delegate 实现：拿编号去找片播（先当前源、再别的源），
  * done 在主线程回调（true=已打开详情播、false=都没搜到）。
+ * 1.94 二合一：onReverseSearch 同样截当前帧，调 ReverseImageApi.search
+ * 找图出处（IQDB + SauceNAO），结果走 ReverseImageApi.SearchCallback。
  */
 class ImageSearchSheetState(
     val title: String,
@@ -213,6 +220,7 @@ class ImageSearchSheetState(
     val onPlayCode: ((String, (Boolean) -> Unit) -> Unit)? = null,
     // 3.63：找源名先搜当前源（正在看的那个源最可能有），delegate 建 sheet 时填。
     val currentSourceKey: String? = null,
+    val onReverseSearch: (ReverseImageApi.SearchCallback) -> Unit,
 )
 
 class SubtitleSheetState(

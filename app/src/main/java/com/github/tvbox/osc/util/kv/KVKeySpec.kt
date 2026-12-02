@@ -70,6 +70,7 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register(HawkConfig.THUNDER_IMEI, "")
             register(HawkConfig.THUNDER_MAC, "")
             register(HawkConfig.TMDB_API_KEY, "")
+            register(HawkConfig.SAUCENAO_API_KEY, "")
             register(HawkConfig.TMDB_API_BASE, "")
             register(HawkConfig.TMDB_IMAGE_BASE, "")
 
@@ -105,7 +106,7 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register(HawkConfig.LIVE_CROSS_GROUP, false)
             register(HawkConfig.LIVE_SHOW_NET_SPEED, false)
             register(HawkConfig.LIVE_SHOW_TIME, false)
-            register(HawkConfig.M3U8_PURIFY, false)
+            register(HawkConfig.M3U8_PURIFY, true)
             register(HawkConfig.AUTO_SWITCH_LINE, false)
             register(HawkConfig.DEFAULT_LOAD_LIVE, false)
             register(HawkConfig.INCOGNITO, false)

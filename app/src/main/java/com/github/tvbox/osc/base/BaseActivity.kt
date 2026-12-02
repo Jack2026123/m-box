@@ -280,6 +280,12 @@ abstract class BaseActivity : AppCompatActivity(), CustomAdapt {
         AppManager.getInstance().finishActivity(this)
     }
 
+    // 1.76：悬浮日志选下载目录的结果转发给 FloatLog。
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (com.github.tvbox.osc.util.FloatLog.onFolderPickResult(requestCode, resultCode, data, this)) return
+    }
+
     protected fun getAssetText(fileName: String): String {
         val stringBuilder = StringBuilder()
         try {

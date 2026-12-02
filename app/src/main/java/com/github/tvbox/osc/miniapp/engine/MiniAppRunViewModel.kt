@@ -20,6 +20,13 @@ data class MiniAppRunPage(
     val isSearch: Boolean = false,
     val keyword: String = "",
     val level: Int = 1,
+    // 1.54：详情页（点影片进来的 OpenItems 页）。详情页不显示顶部搜索框和底部上一页/下一页，
+    // 海阔的详情页就是这样的——只有海报、导演/主演、线路和集数。
+    val isDetail: Boolean = false,
+    // 1.60：无限滚动——划到底部自动加载下一页并追加（去重），不再用底部上一页/下一页。
+    // loadingMore：正在追加加载；hasMore：还有更多（某页追加 0 条新内容时置 false）。
+    val loadingMore: Boolean = false,
+    val hasMore: Boolean = true,
 )
 
 data class MiniAppRunState(
@@ -31,12 +38,18 @@ data class MiniAppPlayEvent(
     val url: String,
     val headers: Map<String, String>,
     val title: String,
+    // 1.74：当前页的条目列表（详情页就是剧集）+ 点中的序号，供播放器选集/上下集。
+    val episodes: List<MiniAppListItem> = emptyList(),
+    val episodeIndex: Int = -1,
 )
 
 data class MiniAppSniffEvent(
     val pageUrl: String,
     val headers: Map<String, String>,
     val title: String,
+    // 1.74：同上。
+    val episodes: List<MiniAppListItem> = emptyList(),
+    val episodeIndex: Int = -1,
 )
 
 class MiniAppRunViewModel(application: Application) : AndroidViewModel(application) {
@@ -198,6 +211,9 @@ class MiniAppRunViewModel(application: Application) : AndroidViewModel(applicati
                             pageTitle = action.rule.title,
                             loading = true,
                             level = page.level + 1,
+                            // 海阔思路：详情规则（copyForDetail）自带标记，建页即为详情页，
+                            // 不显示搜索框和分页。点影片走的就是这条路。
+                            isDetail = action.rule.isDetailPage,
                         )
                         _state.value = _state.value.copy(stack = _state.value.stack + loadingPage)
                         val result = engine.loadHome(action.rule, 1)
@@ -224,6 +240,7 @@ class MiniAppRunViewModel(application: Application) : AndroidViewModel(applicati
                                 pageTitle = routed.title,
                                 loading = true,
                                 level = page.level,
+                                isDetail = routed.isDetailPage,
                             )
                             _state.value = _state.value.copy(stack = _state.value.stack + loadingPage)
                             val result = engine.loadHome(routed, 1)
@@ -248,6 +265,7 @@ class MiniAppRunViewModel(application: Application) : AndroidViewModel(applicati
                             pageTitle = action.pageTitle.ifEmpty { action.rule.title },
                             loading = false,
                             level = page.level + 1,
+                            isDetail = true,
                         )
                         _state.value = _state.value.copy(stack = _state.value.stack + newPage)
                     }
@@ -259,7 +277,7 @@ class MiniAppRunViewModel(application: Application) : AndroidViewModel(applicati
                         } else if (playUrl.startsWith("toast://")) {
                             updateTop { it.copy(error = playUrl.removePrefix("toast://")) }
                         } else {
-                            _playEvents.emit(MiniAppPlayEvent(playUrl, action.headers, item.title))
+                            _playEvents.emit(MiniAppPlayEvent(playUrl, action.headers, item.title, page.items, page.items.indexOf(item)))
                         }
                     }
                     is MiniAppEngine.ItemAction.Refresh -> {
@@ -268,7 +286,7 @@ class MiniAppRunViewModel(application: Application) : AndroidViewModel(applicati
                     is MiniAppEngine.ItemAction.SniffPlay -> {
                         updateTop { it.copy(error = null, loading = false) }
                         _sniffEvents.emit(
-                            MiniAppSniffEvent(action.pageUrl, action.headers, item.title),
+                            MiniAppSniffEvent(action.pageUrl, action.headers, item.title, page.items, page.items.indexOf(item)),
                         )
                     }
                     is MiniAppEngine.ItemAction.Toast -> {
@@ -295,41 +313,51 @@ class MiniAppRunViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun nextPage() {
+    // 1.60：无限滚动——划到底部自动加载下一页并追加（去重），不再用底部上一页/下一页。
+    // 首页 home() 不按 MY_PAGE 分页时，翻页会返回重复内容，所以追加时按 URL 去重；
+    // 某页追加 0 条新内容时 hasMore 置 false，不再加载。详情页不加载更多。
+    fun loadMore() {
         val page = current() ?: return
-        if (page.loading) return
+        if (page.loading || page.loadingMore || !page.hasMore || page.isDetail) return
         val next = page.page + 1
-        updateTop { it.copy(loading = true, error = null) }
+        updateTop { it.copy(loadingMore = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            val done = try {
-                val result = if (page.isSearch) {
+            val result = try {
+                if (page.isSearch) {
                     engine.search(page.rule, page.keyword, next)
                 } else {
                     engine.loadHome(page.rule, next)
                 }
-                when (result) {
-                    is MiniAppEngine.PageResult.ListPage -> page.copy(
-                        items = result.items,
-                        pageTitle = result.pageTitle.ifEmpty { page.rule.title },
-                        page = next,
-                        loading = false,
-                        error = null,
-                    )
-                    is MiniAppEngine.PageResult.Error -> page.copy(
-                        loading = false,
-                        error = result.message,
-                    )
-                }
             } catch (e: Throwable) {
-                page.copy(loading = false, error = e.message ?: "加载失败")
+                null
             }
-            updateTop { done }
+            when (result) {
+                is MiniAppEngine.PageResult.ListPage -> {
+                    val freshItems = result.items
+                    updateTop { cur ->
+                        val existingUrls = cur.items.mapNotNull { it.url.ifEmpty { null } }.toSet()
+                        val fresh = freshItems.filter { it.url.isEmpty() || it.url !in existingUrls }
+                        cur.copy(
+                            items = cur.items + fresh,
+                            pageTitle = result.pageTitle.ifEmpty { cur.rule.title },
+                            page = next,
+                            loadingMore = false,
+                            hasMore = fresh.isNotEmpty(),
+                        )
+                    }
+                }
+                else -> updateTop { it.copy(loadingMore = false) }
+            }
         }
+    }
+
+    fun nextPage() {
+        loadMore()
     }
 
     fun prevPage() {
         val page = current() ?: return
-        if (page.loading || page.page <= 1) return
+        if (page.loading || page.loadingMore || page.page <= 1) return
         val prev = page.page - 1
         updateTop { it.copy(loading = true, error = null) }
         viewModelScope.launch(Dispatchers.IO) {

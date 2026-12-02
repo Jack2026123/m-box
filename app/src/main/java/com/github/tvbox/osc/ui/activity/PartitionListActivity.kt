@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import com.github.tvbox.osc.ui.theme.enableTransparentEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
@@ -40,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +59,8 @@ import com.github.tvbox.osc.ui.components.WallpaperBackdrop
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.MovieSort
 import com.github.tvbox.osc.ui.components.FilterSheet
+import com.github.tvbox.osc.ui.components.FilterSheetLegacy
+import com.github.tvbox.osc.util.HomeSettings
 import com.github.tvbox.osc.ui.components.capsuleGroupBorderColor
 import com.github.tvbox.osc.ui.components.LoadState
 import com.github.tvbox.osc.ui.components.LoadStateBox
@@ -189,21 +194,7 @@ private fun PartitionListScreen(mode: String, title: String, sortJson: String?, 
                 (context as? Activity)?.finish()
             }
         },
-        actions = {
-            if (mode == PartitionListActivity.MODE_PARTITION) {
-                val selectedCount = vm.sort?.filterSelectCount() ?: 0
-                BarActionBox(
-                    R.drawable.ic_filter,
-                    stringResource(R.string.common_filter),
-                    tint = if (selectedCount > 0) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                ) { filterOpen = true }
-            }
-        },
-    ) { topPad, _ ->
+    ) { topPad, bottomPad ->
         when {
             mode == PartitionListActivity.MODE_SEARCH -> VideoGrid(
                 videos = searchVideos,
@@ -243,6 +234,33 @@ private fun PartitionListScreen(mode: String, title: String, sortJson: String?, 
                 topPadding = topPad - 20.dp,
             )
         }
+        // 1.97：筛选钮底边和普通首页漏斗钮对齐——首页底栏 82dp（MainScreen
+        // ShortNavigationBar），分类页没有底栏，所以这里直接垫 82dp，按钮底边
+        // 离屏底 16+82dp，和普通那个一样高（之前只垫 16dp，贴着屏底太往下了）。
+        if (mode == PartitionListActivity.MODE_PARTITION) {
+            val selectedCount = vm.sort?.filterSelectCount() ?: 0
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp + 72.dp + bottomPad)
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable { filterOpen = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_filter),
+                    contentDescription = stringResource(R.string.common_filter),
+                    tint = if (selectedCount > 0) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    },
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
     }
 
     val menuContext = LocalContext.current
@@ -250,13 +268,25 @@ private fun PartitionListScreen(mode: String, title: String, sortJson: String?, 
 
     if (filterOpen) {
         vm.sort?.let { sort ->
-            FilterSheet(
-                sort = sort,
-                onDismiss = { filterOpen = false },
-                onApply = { selection ->
-                    vm.applyFilter(selection)
-                },
-            )
+            // 2.00：分类筛选就改轮播和普通（新弹层，普通那样）；沉浸和简约走旧弹层，不变。
+            val layout = HomeSettings.current()
+            if (layout == HomeSettings.HomeLayout.Vertical || layout == HomeSettings.HomeLayout.Carousel) {
+                FilterSheet(
+                    sort = sort,
+                    onDismiss = { filterOpen = false },
+                    onApply = { selection ->
+                        vm.applyFilter(selection)
+                    },
+                )
+            } else {
+                FilterSheetLegacy(
+                    sort = sort,
+                    onDismiss = { filterOpen = false },
+                    onApply = { selection ->
+                        vm.applyFilter(selection)
+                    },
+                )
+            }
         }
     }
 }

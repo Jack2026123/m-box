@@ -160,6 +160,23 @@ class DebugLogPanelView(context: Context) : LinearLayout(context) {
             tv.setOnClickListener { onClick() }
             titleBar.addView(tv)
         }
+        // 1.77：文件夹图标选下载目录——跟胶囊底色选图是同一个
+        // FolderOpen 图标（ic_folder_open），不是 emoji。
+        val folderBtn = android.widget.ImageView(context)
+        folderBtn.setImageResource(com.github.tvbox.osc.R.drawable.ic_folder_open)
+        folderBtn.setColorFilter(themeOnPrimary)
+        folderBtn.setPadding(dp(8), dp(6), dp(8), dp(6))
+        folderBtn.isClickable = true
+        folderBtn.setOnClickListener {
+            val act = context as? android.app.Activity
+            if (act != null) FloatLog.pickLogFolder(act)
+            else Toast.makeText(context, "打不开文件夹选择器", Toast.LENGTH_SHORT).show()
+        }
+        titleBar.addView(folderBtn)
+        val downloadBtn = TextView(context)
+        titleBtn(downloadBtn) { downloadCurrentLog() }
+        downloadBtn.text = "下载"
+        downloadBtn.setTextColor(android.graphics.Color.parseColor("#FF8A80"))
         titleBtn(disableBtn) {
             autoRefresh = !autoRefresh
             updateTitleButtons()
@@ -583,6 +600,21 @@ class DebugLogPanelView(context: Context) : LinearLayout(context) {
             return
         }
         copyToClipboard(lines.joinToString("\n"))
+    }
+
+    // 1.76：下载当前页签的日志——存到文件夹图标选过的目录，没选过就存默认目录。
+    private fun downloadCurrentLog() {
+        val lines = currentDisplayLines()
+        if (lines.isEmpty()) {
+            Toast.makeText(context, R.string.debug_log_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val path = FloatLog.saveLogText(context, lines.joinToString("\n"))
+        if (path == null) {
+            Toast.makeText(context, R.string.float_log_export_failed, Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(context, "日志已保存：" + path, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun clearAllLogs() {

@@ -2,13 +2,20 @@ package com.github.tvbox.osc.util
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import com.github.tvbox.osc.ui.floatlog.FloatLogView
 import java.io.File
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
 import java.util.ArrayDeque
+import java.util.Date
+import java.util.Locale
 
 /**
  * 悬浮日志：内存环形缓冲 + 宿主挂载管理。
@@ -261,6 +268,27 @@ object FloatLog {
         }
     }
 
+    /**
+     * 诊断日志专用：不看 enabled 开关，永远记。给 DiagLog 用——
+     * release 下 R8 会删掉 LOG / android.util.Log 调用，诊断日志走这里
+     * 才能进悬浮日志面板和 avbox_floatlog.txt。内容和 append 完全一样，
+     * 只是不判断开关。
+     */
+    @JvmStatic
+    fun appendDiag(source: String, tag: String?, text: String?) {
+        val body = text ?: return
+        synchronized(lock) {
+            val entry = Entry(++seqCounter, System.currentTimeMillis(), Thread.currentThread().name, source, tag, body)
+            deque.addLast(entry)
+            totalBytes += body.length + (tag?.length ?: 0) + 48
+            while (deque.size > MAX_ENTRIES || totalBytes > MAX_BYTES) {
+                val old = deque.pollFirst() ?: break
+                totalBytes -= old.text.length + (old.tag?.length ?: 0) + 48
+            }
+            writePersistLine(entry)
+        }
+    }
+
     fun clear() {
         synchronized(lock) {
             deque.clear()
@@ -313,6 +341,98 @@ object FloatLog {
     }
 
     fun currentSeq(): Long = synchronized(lock) { seqCounter }
+
+    // 1.76：日志下载路径自选——文件夹图标选目录，下载按钮存到该目录。
+    const val REQ_PICK_LOG_FOLDER = 9001
+    private const val KEY_LOG_FOLDER_URI = "float_log_folder_uri"
+
+    fun logFolderUriString(): String = KV.get(KEY_LOG_FOLDER_URI, "") ?: ""
+
+    fun logFolderDisplayName(context: android.content.Context): String {
+        val uriStr = logFolderUriString()
+        if (uriStr.isEmpty()) return "默认（应用日志目录）"
+        return try {
+            val uri = Uri.parse(uriStr)
+            DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':').ifEmpty { uriStr }
+        } catch (e: Throwable) {
+            uriStr
+        }
+    }
+
+    fun pickLogFolder(activity: Activity) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                )
+            }
+            activity.startActivityForResult(intent, REQ_PICK_LOG_FOLDER)
+        } catch (e: Throwable) {
+            Toast.makeText(activity, "打不开文件夹选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // BaseActivity.onActivityResult 转发到这里；返回 true 表示已处理。
+    fun onFolderPickResult(requestCode: Int, resultCode: Int, data: Intent?, context: android.content.Context): Boolean {
+        if (requestCode != REQ_PICK_LOG_FOLDER) return false
+        if (resultCode != Activity.RESULT_OK) return true
+        val uri = data?.data ?: return true
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+            KV.put(KEY_LOG_FOLDER_URI, uri.toString())
+            Toast.makeText(context, "日志下载目录已设为：" + logFolderDisplayName(context), Toast.LENGTH_LONG).show()
+        } catch (e: Throwable) {
+            Toast.makeText(context, "设置下载目录失败", Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
+    // 把日志文本存到自选目录（SAF）或默认目录，返回给用户看的路径说明，失败返回 null。
+    fun saveLogText(context: android.content.Context, text: String): String? {
+        val name = "avbox_log_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date()) + ".txt"
+        // 先试自选目录（SAF）。
+        val uriStr = logFolderUriString()
+        if (uriStr.isNotEmpty()) {
+            try {
+                val treeUri = Uri.parse(uriStr)
+                val parentUri = DocumentsContract.buildDocumentUriUsingTree(
+                    treeUri,
+                    DocumentsContract.getTreeDocumentId(treeUri),
+                )
+                val docUri = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    parentUri,
+                    "text/plain",
+                    name,
+                )
+                if (docUri != null) {
+                    context.contentResolver.openOutputStream(docUri)?.use { out ->
+                        out.write(text.toByteArray(Charsets.UTF_8))
+                    }
+                    return logFolderDisplayName(context) + "/" + name
+                }
+            } catch (e: Throwable) {
+                // 权限丢了就清掉自选目录，落到默认目录。
+                KV.delete(KEY_LOG_FOLDER_URI)
+            }
+        }
+        // 默认目录：应用外部文件 logs/。
+        return try {
+            val base = context.getExternalFilesDir(null) ?: return null
+            val dir = File(base, "logs")
+            if (!dir.exists()) dir.mkdirs()
+            val out = File(dir, name)
+            out.writeText(text, Charsets.UTF_8)
+            out.absolutePath
+        } catch (e: Throwable) {
+            null
+        }
+    }
 
     /** 落盘文件字节数（页签面板底部“共 N 条 · M B”里的 M）；文件不存在时为 0。 */
     fun persistBytes(): Long {

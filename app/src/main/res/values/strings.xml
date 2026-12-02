@@ -309,6 +309,8 @@
     <string name="search_home_poster">首页海报</string>
     <string name="search_layout_horizontal">沉浸</string>
     <string name="search_layout_vertical">普通</string>
+    <string name="search_layout_simple">简约</string>
+    <string name="search_layout_carousel">轮播</string>
     <string name="search_result_layout_horizontal">横向展示</string>
     <string name="search_result_layout_vertical">竖向展示</string>
     <string name="search_exact">精准搜索</string>
@@ -346,6 +348,7 @@
     <string name="setting_data_backup">数据备份</string>
     <string name="setting_backup">备份</string>
     <string name="setting_restore">恢复</string>
+    <string name="setting_auto_backup">自动备份</string>
     <string name="setting_reset_app">重置App</string>
     <string name="setting_reset_action">重置</string>
     <string name="setting_reset_confirm">确认重置</string>
@@ -442,6 +445,7 @@
     <string name="local_source_manage_category_exists">该分类已存在</string>
     <string name="settings_backup_subtitle">备份接口、记录、收藏与设置</string>
     <string name="settings_restore_subtitle">从备份文件恢复接口与数据</string>
+    <string name="settings_auto_backup_subtitle">每天自动备份一次</string>
     <string name="restore_select">选择备份</string>
     <string name="backup_success">备份成功</string>
     <string name="backup_success_no_permission">备份成功：未获得文件授权，已存入应用专属目录</string>
@@ -760,6 +764,8 @@
     <string name="detail_no_playable_content">暂无可播放的内容</string>
     <string name="filter_title">筛选 · %1$s</string>
     <string name="filter_clear">清除</string>
+    <string name="home_filter_more_hint">共 %1$d 项 · 上滑查看更多筛选条件</string>
+    <string name="home_filter_reset">重置</string>
     <string name="music_default_name">音乐</string>
     <string name="music_mode_single">单曲循环</string>
     <string name="music_mode_list">列表循环</string>
@@ -877,7 +883,7 @@
 · 文件模式：把 .txt/.m3u/.db/.zip/.pkg/.json 当作“本地文件源”（用 csp_FileSpider 读取本地片单/数据库/压缩包），不扫脚本类文件。
 一句话：目录里是一堆爬虫脚本/规则 → 用站源模式；是一堆本地片单/清单文件 → 用文件模式。"</string>
     <string name="local_source_settings_mode_source">站源模式（脚本/规则）</string>
-    <string name="local_source_settings_output">生成文件路径（留空＝第一个扫描目录/自动本地源.json）</string>
+    <string name="local_source_settings_output">生成文件路径（留空＝每个启用的文件夹各生成一个自动本地源.json）</string>
     <string name="local_source_settings_parses">解析源（%1$d 条）</string>
     <string name="local_source_settings_parses_empty">（没有解析条目）</string>
     <string name="local_source_settings_replace">替换原有点播站点（生成结果直接顶替当前点播接口的站点列表，解析/直播/规则不受影响）</string>
@@ -961,7 +967,7 @@
     <string name="music_sources_count">%1$d 个音源</string>
     <string name="music_imported_count">已导入 %1$d 个插件</string>
     <string name="music_search">搜歌</string>
-    <string name="miniapp_tab">小程序</string>
+    <string name="miniapp_tab">海阔</string>
     <string name="miniapp_search_hint">搜索小程序</string>
     <string name="miniapp_all">全部</string>
     <string name="miniapp_import_rule">+ 导入规则</string>
@@ -1011,6 +1017,7 @@
     <string name="reading_refresh">刷新</string>
     <string name="reading_shelf">书架</string>
     <string name="reading_search">搜书</string>
+    <string name="reading_discover">发现</string>
     <string name="reading_search_hint">输入书名，跨源搜索</string>
     <string name="reading_sources">书源管理</string>
     <string name="reading_shelf_empty">书架还是空的，去搜一本书吧</string>

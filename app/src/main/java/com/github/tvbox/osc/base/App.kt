@@ -17,6 +17,7 @@ import com.github.tvbox.osc.net.OkGoHelper
 import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.util.AppContextHolder
 import com.github.tvbox.osc.util.AppManager
+import com.github.tvbox.osc.util.AutoBackup
 import com.github.tvbox.osc.util.EpgUtil
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.KV
@@ -30,7 +31,14 @@ import com.github.tvbox.osc.player.engine.PlayerCache
 import me.jessyan.autosize.AutoSizeConfig
 import me.jessyan.autosize.unit.Subunits
 
-class App : Application() {
+// WenCore 的做法：直接继承开源阅读 legado 的 App，
+// super.onCreate() 即完成 legado 全套初始化（数据库 / 规则引擎 / Rhino / Cronet / 通知渠道等），
+// 同时继承它的 attachBaseContext（语言、字号包装）与 onConfigurationChanged（日夜切换）。
+// 壳子自己的初始化在其后继续执行，互不干扰。
+// 1.89：之前壳子 App 只继承 Application，legado 的 BaseViewModel.context
+//（getApplication<io.legado.app.App>()）转不过来，导书页建 ViewModel 就崩，
+// 书一直加不上（见 1.88 日志 08:11:09 ImportBookActivity 崩溃）。
+class App : io.legado.app.App() {
     private var vodInfo: VodInfo? = null
 
     override fun attachBaseContext(base: Context) {
@@ -82,6 +90,13 @@ class App : Application() {
         AppContextHolder.install(this)
         com.github.catvod.Init.set(this)
         com.github.tvbox.osc.util.FloatLog.init(this)
+        // 1.89：把 legado 的诊断日志桥接到 FloatLog（read: 前缀），从启动就生效，
+        // 这样 AppLog 里阅读内部的所有记录（导书、搜书、源错误等）都能在设置 → 日志里看到。
+        // （LegadoEntry.start() 里还有一道同样的接线，进阅读前会再接一次，无害。）
+        io.legado.app.help.DiagHook.impl = { msg, e ->
+            if (e != null) com.github.tvbox.osc.util.DiagLog.log("read: $msg", e)
+            else com.github.tvbox.osc.util.DiagLog.log("read: $msg")
+        }
         com.github.tvbox.osc.util.FloatControl.init(this)
         com.github.tvbox.osc.music.FloatLyric.init(this)
         registerActivityLifecycleCallbacks(exitGuardCallbacks)
@@ -120,6 +135,7 @@ class App : Application() {
             PlayerCache.warmup(this)
             Probe.trace("boot:cleanPlayerCache") { FileUtils.cleanPlayerCache() }
         }, "exo-cache-boot").start()
+        Thread({ AutoBackup.maybeBackup() }, "auto-backup-boot").start()
         bootMark("onCreateDone")
     }
 

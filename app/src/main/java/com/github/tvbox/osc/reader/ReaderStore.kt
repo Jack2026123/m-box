@@ -35,6 +35,8 @@ data class NovelSettings(
     val ttsRate: Float = 1.0f,
     /** Narration channel: 0 = auto (system if usable, else network), 1 = system TTS, 2 = network TTS. */
     val ttsChannel: Int = 0,
+    /** 1.52：Edge 网络朗读声音 id（见 ReaderStore.TTS_VOICE_OPTIONS）。 */
+    val ttsVoice: String = ReaderStore.TTS_DEFAULT_VOICE,
 ) {
     /** True only in the vertical-scroll turn mode. */
     val verticalMode: Boolean get() = pageTurnMode == ReaderPageTurnModes.VERTICAL
@@ -63,6 +65,15 @@ data class ReaderProgress(
 )
 
 object ReaderStore {
+
+    /** 1.52 Edge 网络朗读声音：显示名 → 声音 id。 */
+    val TTS_VOICE_OPTIONS: List<Pair<String, String>> = listOf(
+        "晓晓" to "zh-CN-XiaoxiaoNeural",
+        "云扬" to "zh-CN-YunyangNeural",
+        "晓伊" to "zh-CN-XiaoyiNeural",
+        "云健" to "zh-CN-YunjianNeural",
+    )
+    const val TTS_DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
 
     private const val NOVEL_SETTINGS_KEY = "reader_novel_settings"
     private const val COMIC_SETTINGS_KEY = "reader_comic_settings"
@@ -94,6 +105,8 @@ object ReaderStore {
                 autoSecondsPerPage = readAutoSecondsPerPage(obj),
                 ttsRate = obj.optDouble("ttsRate", 1.0).toFloat().coerceIn(0.5f, 2f),
                 ttsChannel = obj.optInt("ttsChannel", 0).coerceIn(0, 2),
+                ttsVoice = obj.optString("ttsVoice", TTS_DEFAULT_VOICE)
+                    .takeIf { it.isNotBlank() } ?: TTS_DEFAULT_VOICE,
             )
         } catch (th: Throwable) {
             NovelSettings()
@@ -158,6 +171,7 @@ object ReaderStore {
         obj.put("autoSec", settings.autoSecondsPerPage.toDouble())
         obj.put("ttsRate", settings.ttsRate.toDouble())
         obj.put("ttsChannel", settings.ttsChannel)
+        obj.put("ttsVoice", settings.ttsVoice)
         KV.put(NOVEL_SETTINGS_KEY, obj.toString())
     }
 

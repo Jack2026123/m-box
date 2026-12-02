@@ -108,6 +108,10 @@ class AbsJson : Serializable {
         var vod_play_server: String? = null
         @JvmField
         var vod_play_url: String? = null
+        // 1.34：结构化播放列表（MarcoMovie）—— 有源只返回 vod_play_list（JSON 数组），
+        // 无 vod_play_url；此处以 JsonElement 承接，toXmlVideo() 里转成标准 from/url。
+        @JvmField
+        var vod_play_list: JsonElement? = null
         @JvmField
         var vod_plot: String? = null
         @JvmField
@@ -222,8 +226,52 @@ class AbsJson : Serializable {
             video.actor = vod_actor
             video.director = vod_director
             val urlBean = Movie.Video.UrlBean()
-            val playFrom = vod_play_from
-            val playUrl = vod_play_url
+            var playFrom = vod_play_from
+            var playUrl = vod_play_url
+            // 1.34：vod_play_list 结构化播放列表（MarcoMovie 兼容）—— 仅当 vod_play_url 为空
+            // 且存在 vod_play_list 时启用。元素形如 {"url": "第1集$u1#第2集$u2", "from"/"name": "线路名",
+            // "player_info": {"show"/"from": "显示名"}}，或 {"urls": {"1": {"name": "第1集", "url": "u1"}}}；
+            // 统一转成 vod_play_from/vod_play_url 的 $$$ 格式，再走下面的既有解析。
+            if (playUrl.isNullOrEmpty() && vod_play_list != null && vod_play_list!!.isJsonArray) {
+                val arr = vod_play_list!!.asJsonArray
+                val froms = ArrayList<String>()
+                val urls = ArrayList<String>()
+                for (el in arr) {
+                    if (!el.isJsonObject) continue
+                    val p = el.asJsonObject
+                    var u = if (p.has("url") && p.get("url").isJsonPrimitive) p.get("url").asString else ""
+                    if (u.isEmpty() && p.has("urls") && p.get("urls").isJsonObject) {
+                        val urlsObj = p.getAsJsonObject("urls")
+                        val segs = ArrayList<String>()
+                        for ((_, epEl) in urlsObj.entrySet()) {
+                            if (!epEl.isJsonObject) continue
+                            val ep = epEl.asJsonObject
+                            val epUrl = if (ep.has("url") && ep.get("url").isJsonPrimitive) ep.get("url").asString else ""
+                            if (epUrl.isEmpty()) continue
+                            val epName = if (ep.has("name") && ep.get("name").isJsonPrimitive) ep.get("name").asString else "正片"
+                            segs.add("$epName\$$epUrl")
+                        }
+                        u = segs.joinToString("#")
+                    }
+                    if (u.isEmpty()) continue
+                    var showName = ""
+                    if (p.has("player_info") && p.get("player_info").isJsonObject) {
+                        val pi = p.getAsJsonObject("player_info")
+                        showName = if (pi.has("show") && pi.get("show").isJsonPrimitive) pi.get("show").asString
+                            else if (pi.has("from") && pi.get("from").isJsonPrimitive) pi.get("from").asString else ""
+                    }
+                    if (showName.isEmpty()) {
+                        showName = if (p.has("from") && p.get("from").isJsonPrimitive) p.get("from").asString
+                            else if (p.has("name") && p.get("name").isJsonPrimitive) p.get("name").asString else "默认线路"
+                    }
+                    froms.add(showName)
+                    urls.add(u)
+                }
+                if (froms.isNotEmpty()) {
+                    playFrom = froms.joinToString("\$\$\$")
+                    playUrl = urls.joinToString("\$\$\$")
+                }
+            }
             if (playFrom != null && playUrl != null) {
                 val playFlags = playFrom.split(Regex("\\$\\$\\$"))
                 val playUrls = playUrl.split(Regex("\\$\\$\\$"))

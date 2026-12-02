@@ -41,17 +41,19 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.ui.theme.AVBoxTheme
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 class MiniAppRunActivity : ComponentActivity() {
 
     private val viewModel: MiniAppRunViewModel by viewModels()
+
+    // 1.74：上次传给播放器的剧集列表（详情页条目），播放器点上下集/选集时按序号回来找它播。
+    private var lastEpisodes: List<MiniAppListItem> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,28 +77,36 @@ class MiniAppRunActivity : ComponentActivity() {
         }
         lifecycleScopeLaunchPlayEvents()
         lifecycleScopeLaunchSniffEvents()
+        // 1.74：播放器点上下集/选集时按序号回来，走正常播剧集流程（解析/嗅探/换集）。
+        // 不用 repeatOnLifecycle——播放器在上面时本页已 stop，请求要照常收到。
+        lifecycleScope.launch {
+            MiniAppPlayerActivity.episodeRequests.collect { index ->
+                val item = lastEpisodes.getOrNull(index) ?: return@collect
+                viewModel.openItem(item)
+            }
+        }
     }
 
     private var activeSniffer: MiniAppWebSniffer? = null
 
     private fun lifecycleScopeLaunchSniffEvents() {
+        // 1.74：不用 repeatOnLifecycle——同上，换集的嗅探事件在播放器在上面时也要收到。
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.sniffEvents.collect { event ->
+            viewModel.sniffEvents.collect { event ->
                     Toast.makeText(this@MiniAppRunActivity, "正在嗅探播放地址…", Toast.LENGTH_SHORT).show()
                     activeSniffer?.cancel()
                     val sniffer = MiniAppWebSniffer(
                         activity = this@MiniAppRunActivity,
                         onFound = { url, headers ->
                             activeSniffer = null
-                            launchMiniAppPlayer(url, headers, event.title)
+                            launchMiniAppPlayer(url, headers, event.title, event.episodes, event.episodeIndex)
                         },
                         onFail = { msg ->
                             activeSniffer = null
                             // 优先嗅探、直连也得有：嗅探失败时原地址是直链
                             // 媒体就直接播兜底，播放页则明示失败。
                             if (isMiniAppDirectVideoUrl(event.pageUrl)) {
-                                launchMiniAppPlayer(event.pageUrl, event.headers, event.title)
+                                launchMiniAppPlayer(event.pageUrl, event.headers, event.title, event.episodes, event.episodeIndex)
                             } else {
                                 Toast.makeText(this@MiniAppRunActivity, msg, Toast.LENGTH_SHORT).show()
                             }
@@ -104,12 +114,18 @@ class MiniAppRunActivity : ComponentActivity() {
                     )
                     activeSniffer = sniffer
                     sniffer.start(event.pageUrl, event.headers)
-                }
             }
         }
     }
 
-    private fun launchMiniAppPlayer(url: String, headers: Map<String, String>, title: String) {
+    private fun launchMiniAppPlayer(
+        url: String,
+        headers: Map<String, String>,
+        title: String,
+        episodes: List<MiniAppListItem> = emptyList(),
+        episodeIndex: Int = -1,
+    ) {
+        lastEpisodes = episodes
         val intent = Intent(this, MiniAppPlayerActivity::class.java)
         intent.putExtra(MiniAppPlayerActivity.EXTRA_URL, url)
         intent.putExtra(MiniAppPlayerActivity.EXTRA_TITLE, title)
@@ -118,6 +134,13 @@ class MiniAppRunActivity : ComponentActivity() {
             headersJson.put(k, v)
         }
         intent.putExtra(MiniAppPlayerActivity.EXTRA_HEADERS_JSON, headersJson.toString())
+        // 1.74：剧集列表 + 当前集序号，供播放器选集/上下集。
+        val episodesJson = JSONArray()
+        for (item in episodes) {
+            episodesJson.put(item.toJson())
+        }
+        intent.putExtra(MiniAppPlayerActivity.EXTRA_EPISODES_JSON, episodesJson.toString())
+        intent.putExtra(MiniAppPlayerActivity.EXTRA_EPISODE_INDEX, episodeIndex)
         startActivity(intent)
     }
 
@@ -137,19 +160,10 @@ class MiniAppRunActivity : ComponentActivity() {
     }
 
     private fun lifecycleScopeLaunchPlayEvents() {
+        // 1.74：不用 repeatOnLifecycle——播放器在上面时本页已 stop，换集的播放事件要照常收到。
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.playEvents.collect { event ->
-                    val intent = Intent(this@MiniAppRunActivity, MiniAppPlayerActivity::class.java)
-                    intent.putExtra(MiniAppPlayerActivity.EXTRA_URL, event.url)
-                    intent.putExtra(MiniAppPlayerActivity.EXTRA_TITLE, event.title)
-                    val headersJson = JSONObject()
-                    for ((k, v) in event.headers) {
-                        headersJson.put(k, v)
-                    }
-                    intent.putExtra(MiniAppPlayerActivity.EXTRA_HEADERS_JSON, headersJson.toString())
-                    startActivity(intent)
-                }
+            viewModel.playEvents.collect { event ->
+                launchMiniAppPlayer(event.url, event.headers, event.title, event.episodes, event.episodeIndex)
             }
         }
     }
@@ -198,7 +212,8 @@ private fun RunScreen(viewModel: MiniAppRunViewModel, onClose: () -> Unit) {
                         Text("✕")
                     }
                 }
-                if (page != null && page.rule.searchUrl.isNotEmpty()) {
+                // 1.54：详情页不显示搜索框（海阔详情页没有搜索框）。
+                if (page != null && !page.isDetail && page.rule.searchUrl.isNotEmpty()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth(),
@@ -214,28 +229,6 @@ private fun RunScreen(viewModel: MiniAppRunViewModel, onClose: () -> Unit) {
                         Button(onClick = { viewModel.search() }) {
                             Text("搜索")
                         }
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            if (page != null && !page.loading && page.error == null && page.items.isNotEmpty()) {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Button(
-                        onClick = { viewModel.prevPage() },
-                        enabled = page.page > 1,
-                    ) {
-                        Text("上一页")
-                    }
-                    Text("第 ${page.page} 页")
-                    Button(onClick = { viewModel.nextPage() }) {
-                        Text("下一页")
                     }
                 }
             }
@@ -288,7 +281,22 @@ private fun RunScreen(viewModel: MiniAppRunViewModel, onClose: () -> Unit) {
                 }
                 else -> {
                     val blocks = remember(page.items) { groupIntoBlocks(page.items) }
+                    // 1.60：无限滚动——划到底部自动加载下一页并追加，不再用底部上一页/下一页。
+                    // 快到底（剩 3 个块）且不是详情页、没在加载、还有更多时，触发一次加载。
+                    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val nearBottom by androidx.compose.runtime.remember {
+                        androidx.compose.runtime.derivedStateOf {
+                            val info = listState.layoutInfo
+                            val total = info.totalItemsCount
+                            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            total > 0 && last >= total - 3
+                        }
+                    }
+                    androidx.compose.runtime.LaunchedEffect(nearBottom) {
+                        if (nearBottom) viewModel.loadMore()
+                    }
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -312,6 +320,23 @@ private fun RunScreen(viewModel: MiniAppRunViewModel, onClose: () -> Unit) {
                                         MiniAppItemGridRow(row) { item ->
                                             viewModel.openItem(item)
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        // 底部追加加载提示（详情页不显示，详情没有下一页）。
+                        if (!page.isDetail && page.items.isNotEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (page.loadingMore) {
+                                        Text("正在加载更多…")
+                                    } else if (!page.hasMore) {
+                                        Text("没有更多内容")
                                     }
                                 }
                             }
@@ -523,6 +548,9 @@ private fun MiniAppChipRow(
             val values = item.url.split("&")
             val current = headerFieldValue(rule, item.desc)
             for (i in names.indices) {
+                // 1.54：名字空白的分类不画 chip（1234影视第 1 个 tab 名是空的，海阔里不显示空白 tab）。
+                // 下标 i 保持原样传给 onFilterChipClick，applyHeaderFilter 按原下标取名字/链接。
+                if (stripHtml(names[i]).isBlank()) continue
                 FilterChip(
                     selected = current == values[i],
                     onClick = { onFilterChipClick(item, i) },

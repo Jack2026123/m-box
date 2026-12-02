@@ -66,6 +66,8 @@ fun AppTopBarScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     collapseEnabled: Boolean = true,
     topBarStartInset: Dp = 0.dp,
+    // 2.01：顶栏右边也让侧边栏（侧边栏在右边时，顶栏的 ⋮/搜索钮不能压到它上面）。
+    topBarEndInset: Dp = 0.dp,
     topScrimEnabled: Boolean = true,
     content: @Composable androidx.compose.foundation.layout.BoxScope.(topPadding: androidx.compose.ui.unit.Dp, bottomPadding: androidx.compose.ui.unit.Dp) -> Unit,
 ) {
@@ -106,7 +108,7 @@ fun AppTopBarScaffold(
                     TopAppBar(
                     modifier = Modifier
                         .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-                        .padding(start = topBarStartInset),
+                        .padding(start = topBarStartInset, end = topBarEndInset),
                     windowInsets = WindowInsets(0, 0, 0, 0),
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,

@@ -58,13 +58,29 @@ class OkHttp {
             synchronized(OkHttp::class.java) {
                 client?.let { return it }
                 val base = baseClientProvider?.invoke()
-                if (base != null) return base.newBuilder().dns(dns()).build().also { client = it }
+                if (base != null) return base.newBuilder().dns(dns()).addNetworkInterceptor(spiderOriginInterceptor).build().also { client = it }
                 val builder = OkHttpClient.Builder().dns(dns()).connectTimeout(TIMEOUT, TimeUnit.MILLISECONDS).readTimeout(TIMEOUT, TimeUnit.MILLISECONDS).writeTimeout(TIMEOUT, TimeUnit.MILLISECONDS)
+                builder.addNetworkInterceptor(spiderOriginInterceptor)
                 proxySelectorProvider?.invoke()?.let { builder.proxySelector(it) }
                 proxyAuthenticatorProvider?.invoke()?.let { builder.proxyAuthenticator(it) }
                 setOkHttpSsl(builder)
                 return builder.build().also { client = it }
             }
+        }
+
+        // 1.39：真实域名兜底——记蜘蛛每次网络请求的来源（scheme://host[:port]）。
+        // 用网络拦截器：应用拦截器只看到跳转前的原地址，网络拦截器每跳都记，最后一次就是真实站。
+        // 只记不拦：全程自吞异常，绝不影响请求本身与返回值。派生 client（client(timeout)/noRedirect）
+        // 由 newBuilder 继承本拦截器；player() 即 client()。
+        private val spiderOriginInterceptor = okhttp3.Interceptor { chain ->
+            try {
+                val url = chain.request().url
+                val defaultPort = okhttp3.HttpUrl.defaultPort(url.scheme)
+                val origin = url.scheme + "://" + url.host + if (url.port != defaultPort) ":${url.port}" else ""
+                com.github.catvod.crawler.SpiderDebug.recordSpiderOrigin(origin)
+            } catch (_: Exception) {
+            }
+            chain.proceed(chain.request())
         }
 
         @JvmStatic

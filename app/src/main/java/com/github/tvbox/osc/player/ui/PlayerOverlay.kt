@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +47,10 @@ import com.github.tvbox.osc.ui.theme.ControlThemeStore
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
+// 1.77：本播放器要藏的按钮（controlId 集合）——PlayerOverlay 里提供，
+// 各按钮组件读取；小程序播放页用它藏掉没有的，主播放器默认空集。
+val LocalHiddenPlayerControls = compositionLocalOf<Set<String>> { emptySet() }
+
 @Composable
 fun PlayerOverlay(
     state: PlayerUiState,
@@ -54,6 +60,9 @@ fun PlayerOverlay(
     onTapPending: () -> Unit,
 ) {
     val screenWidthPx = LocalContext.current.resources.displayMetrics.widthPixels
+    // 1.77：本播放器要藏的按钮（controlId）——往下传给各按钮组件，
+    // 小程序播放页用它藏掉没有的，主播放器默认空集。
+    CompositionLocalProvider(LocalHiddenPlayerControls provides state.hiddenControlIds) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -127,7 +136,8 @@ fun PlayerOverlay(
                 slideFromEnd = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
                 onDismiss = { state.paramsSheet = null },
                 onPipClicked = actions::onPipClicked,
-                onDanmuSettingClicked = actions::onDanmuSettingClicked,
+                // 1.77：小程序没有弹幕源——设置单里也不显示弹幕入口。
+                onDanmuSettingClicked = if ("player_top_danmu" in state.hiddenControlIds) null else actions::onDanmuSettingClicked,
             )
         }
 
@@ -149,6 +159,7 @@ fun PlayerOverlay(
         state.castSheet?.let { sheet ->
             CastSheet(sheet) { state.castSheet = null }
         }
+    }
     }
 
     LaunchedEffect(state.seekHintVisible, state.seekHintText) {
@@ -235,7 +246,8 @@ internal fun PlayerMenuButton(
     controlId: String? = null,
 ) {
     // 3.07 第二阶段 C-edit：隐藏后不渲染（设置页可恢复）。
-    if (controlId != null && ControlThemeStore.isElementHidden(controlId)) return
+    // 1.77：本播放器要藏的（小程序页）也不渲染。
+    if (controlId != null && (ControlThemeStore.isElementHidden(controlId) || controlId in LocalHiddenPlayerControls.current)) return
     var pressed by remember { mutableStateOf(false) }
     var buttonModifier = modifier
     if (boxHeight != null) buttonModifier = buttonModifier.height(boxHeight)

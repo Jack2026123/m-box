@@ -18,7 +18,8 @@ import java.net.URL
  */
 object SiteHomePageResolver {
     // 3.75 键识别口径（主页url > 域名-c > 含「域名」键 > site/host/domain/baseUrl/base_url/url）
-    private val HOME_KEYS = arrayOf("主页url", "homepage", "homePage")
+    // 1.38：加 homeUrl（drpy 规则里主页常叫这个键，114 这类 maccms 规则用「主页url」）。
+    private val HOME_KEYS = arrayOf("主页url", "homepage", "homePage", "homeUrl")
     private val SITE_KEYS = arrayOf("site", "host", "domain", "baseUrl", "base_url", "url")
 
     /** 兼容旧调用：返回首个候选首页。 */
@@ -67,6 +68,12 @@ object SiteHomePageResolver {
         ruleJsonText(apiT, extT)?.let { ruleText ->
             try {
                 val obj = JsonParser.parseString(ruleText).asJsonObject
+                // 1.38：规则文件里也可能直接写「主页url」（114 这类 maccms 规则就是），优先取它；
+                // 之前这里只认发布站/域名，114 的「主页url」被漏掉。
+                for (k in HOME_KEYS) {
+                    val t = stringValue(obj, k) ?: continue
+                    originOf(t)?.let { raw.add(it) }
+                }
                 for (prefix in arrayOf("发布站", "防丢url")) {
                     for (k in obj.keySet()) {
                         if (!k.startsWith(prefix)) continue
@@ -83,8 +90,8 @@ object SiteHomePageResolver {
             } catch (_: Exception) {
             }
         }
-        // 5) muse 第 5 步的等价物：浏览器实际浏览记下的活域名（muse 只对重定向站用 detailOrigin；
-        //    这里是真实浏览过的站，放规则之后、兜底之前）
+        // 5) muse 第 5 步的等价物：浏览器实际浏览 + 蜘蛛重定向站记下的活域名（muse 只对重定向站用 detailOrigin；
+        //    这里是真实用过的站，放规则之后、兜底之前）。1.39 起蜘蛛那路也往 SiteLiveHost 里写。
         SiteLiveHost.get(key)?.let { raw.add(it) }
         // 6) muse 第 6 步 siteBaseUrl 兜底：api 是真实远程 http > ext 直接是网址 > 行内 JSON 各键 > 脚本/规则文件
         if (apiT.startsWith("http") && !apiT.contains("/file/")) raw.add(apiT)
@@ -106,11 +113,14 @@ object SiteHomePageResolver {
             scriptSiteHost(apiT)?.let { raw.add(it) }
             if (extT.endsWith(".py") || extT.endsWith(".js")) scriptSiteHost(extT)?.let { raw.add(it) }
         }
-        // .json 规则文件：先取 site/host/domain 等键，没有再按脚本读
+        // .json 规则文件：先取「主页url」等主页键，再取 site/host/domain 等键
         if (extT.endsWith(".json")) {
             ruleJsonText(apiT, extT)?.let { ruleText ->
                 try {
                     val obj = JsonParser.parseString(ruleText).asJsonObject
+                    for (k in HOME_KEYS) {
+                        val t = stringValue(obj, k); if (t != null) raw.add(t)
+                    }
                     for (k in SITE_KEYS) {
                         val t = stringValue(obj, k); if (t != null) raw.add(t)
                     }
@@ -140,13 +150,25 @@ object SiteHomePageResolver {
         // 文件名口径与 Python 侧 downloadPlugin 一致：取 URL 最后一段、第一个点之前的名字 + .py
         val last = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
         if (last.isEmpty()) return null
+        // 1.38：drpy2.min.js 是引擎不是规则，读它找主页是错的；规则在 ext 里，单独会走一遍。
+        if (last == "drpy2.min.js" || last == "drpy2-fast.min.js") return null
         val name = last.substringBefore('.')
         if (name.isEmpty()) return null
         val suffix = if (low.contains(".py")) ".py" else ".js"
-        val file = java.io.File(java.io.File(ctx.cacheDir, "py"), name + suffix)
-        if (!file.exists()) return null
-        val text = try { file.readText(Charsets.UTF_8) } catch (_: Exception) { return null }
-        if (text.isEmpty()) return null
+        var text: String? = null
+        val cached = java.io.File(java.io.File(ctx.cacheDir, "py"), name + suffix)
+        if (cached.exists()) {
+            text = try { cached.readText(Charsets.UTF_8) } catch (_: Exception) { null }
+        }
+        // 1.38：本地 .js/.py 规则文件不在缓存里（在用户本地源文件夹），用 LocalSource 定位再读；
+        // 否则 cat/js/py 这几类本地源永远解析不出主页，点「网页」没反应。
+        if (text.isNullOrEmpty()) {
+            text = try {
+                val local = com.github.tvbox.osc.api.LocalSource.locateSiteFile(null, url, null)
+                if (local != null && local.isFile) local.readText(Charsets.UTF_8) else null
+            } catch (_: Exception) { null }
+        }
+        if (text.isNullOrEmpty()) return null
         homepageFromScript(text)?.let { return it }
         val assign = Regex("""(?i)(host|api|domain|site|baseurl|base_url|base)\s*=\s*["'](https?://[^"'\s]+)["']""").find(text)
         if (assign != null) {
@@ -178,8 +200,16 @@ object SiteHomePageResolver {
         val name = target.substringBefore('?').substringBefore('#').substringAfterLast('/')
         if (name.isEmpty()) return null
         val file = java.io.File(java.io.File(ctx.cacheDir, "py"), name)
-        if (!file.exists()) return null
-        return try { file.readText(Charsets.UTF_8).trim().takeIf { it.startsWith("{") } } catch (_: Exception) { null }
+        if (file.exists()) {
+            return try { file.readText(Charsets.UTF_8).trim().takeIf { it.startsWith("{") } } catch (_: Exception) { null }
+        }
+        // 1.38：本地 .json 规则文件不在缓存里（在用户本地源文件夹，如 ./json/韩剧84.json），
+        // 用 LocalSource 定位再读；muse-build 的 ruleFile 也是这么找的（绝对路径 > 配置目录 > LocalSourceHub.siteFile）。
+        // 之前只查缓存，本地 .json 源的主页永远读不到，点「网页」没反应。
+        return try {
+            val local = com.github.tvbox.osc.api.LocalSource.locateSiteFile(api, ext, null)
+            if (local != null && local.isFile) local.readText(Charsets.UTF_8).trim().takeIf { it.startsWith("{") } else null
+        } catch (_: Exception) { null }
     }
 
     /** muse 的 isRedirectSite：api/ext 含 [工具: 模板的是重定向/域名跳转站，配置首页是跳转页。 */

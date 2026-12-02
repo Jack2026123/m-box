@@ -7,11 +7,15 @@ import android.util.Base64;
 import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.net.OkHttp;
+import com.github.tvbox.osc.util.LOG;
+import com.github.tvbox.osc.util.DiagLog;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.net.URLEncoder;
+import com.github.tvbox.osc.util.EpisodeNameCleaner;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -3171,12 +3175,37 @@ public class WebSpider extends Spider {
      * 里的那个 1 换成页码（nnyy 实测分页位就在这个横线序列中间）。不认识的形态原样返回。
      */
     private String applySearchPage(String u, int page) {
-        if (page <= 1 || TextUtils.isEmpty(u)) return u;
-        if (u.contains("page=")) return u;
-        if (u.contains("?")) return u + "&page=" + page;
+        List<String> c = searchPageUrls(u, page);
+        return c.isEmpty() ? u : c.get(0);
+    }
+
+    /**
+     * 1.29：分页地址候选 —— 路径型分页每站不同，返回该站可能的第 page 页地址（按常见程度排序），
+     * 调用方按顺序试，第一个返回含关键词结果的胜出。
+     * query 型拼 &page=N；/vodsearch/…1---.html 换中间数字；.html 路径试 -N、_N、/page/N、/N、?page=N；
+     * 裸路径试 /N、/page/N。单地址场景（maccms）取首个即可。
+     */
+    private static List<String> searchPageUrls(String u, int page) {
+        List<String> out = new ArrayList<>();
+        if (page <= 1 || TextUtils.isEmpty(u)) { out.add(u); return out; }
+        if (u.contains("page=")) { out.add(u); return out; }
+        if (u.contains("?")) { out.add(u + "&page=" + page); return out; }
         Matcher m = Pattern.compile("^(.*?)(-+)(\\d+)(-+)(\\.html.*)$").matcher(u);
-        if (m.matches()) return m.group(1) + m.group(2) + page + m.group(4) + m.group(5);
-        return u;
+        if (m.matches()) { out.add(m.group(1) + m.group(2) + page + m.group(4) + m.group(5)); return out; }
+        int htmlIdx = u.lastIndexOf(".html");
+        if (htmlIdx > 0) {
+            String head = u.substring(0, htmlIdx), tail = u.substring(htmlIdx);
+            out.add(head + "-" + page + tail);
+            out.add(head + "_" + page + tail);
+            out.add(head + "/page/" + page + tail);
+            out.add(head + "/" + page + tail);
+            out.add(u + "?page=" + page);
+            return out;
+        }
+        String base = u.endsWith("/") ? u.substring(0, u.length() - 1) : u;
+        out.add(base + "/" + page);
+        out.add(base + "/page/" + page);
+        return out;
     }
 
     /**
@@ -3260,8 +3289,10 @@ public class WebSpider extends Spider {
             if (list.length() > 0) result.put("list", list);
             // r470：页面抓到了但分类与片单全空（JS 跳板壳 / 防红壳 / href=0）→ 同样降级浏览器模式卡
             else if (arr.length() == 0) return browserFallback("页面无可抽取内容");
+            DiagLog.log("web: homeContent ok url=" + homeUrl() + " classes=" + classes.size());
             return result.toString();
         } catch (Throwable e) {
+            DiagLog.log("web: homeContent fail url=" + homeUrl(), e);
             // r470：抓取异常（RST / 超时 / DNS）不再返回空 —— 降级浏览器模式卡，站点仍可开（WebView + 壳播放器）
             return browserFallback(e.getClass().getSimpleName());
         }
@@ -4185,7 +4216,8 @@ public class WebSpider extends Spider {
                 }
             }
         }
-        Matcher e = Pattern.compile("<a[^>]+href=\"(/vodplay/(\\d+)-(\\d+)-(\\d+)\\.html)\"[^>]*>(.{0,40}?)</a>", Pattern.DOTALL).matcher(html);
+        // 1.32：vid 不限数字 —— 神马影院用字母 slug（如 /vodplay/jcysqx-2-1.html），旧 (\d+) 匹配不到。
+        Matcher e = Pattern.compile("<a[^>]+href=\"(/vodplay/([^/\\-]+)-(\\d+)-(\\d+)\\.html)\"[^>]*>(.{0,40}?)</a>", Pattern.DOTALL).matcher(html);
         while (e.find()) {
             String line = e.group(3);
             String epName = clean(e.group(5));
@@ -4200,6 +4232,14 @@ public class WebSpider extends Spider {
         // 3.57 修复：苹果 CMS 改版也会把播放路由改成 /html/{vid}-{sid}-{nid}/。
         // 不能只靠 /vodplay/ 路径白名单；详情页已有 playlistN 线路容器时按结构读取。
         if (grouped.isEmpty()) collectPlaylistTabs(html, grouped, lineName);
+        // 1.32：stui 模板（神马影院）无 #playlistN，vid 又是字母 slug，上面两路都抽不到时按 stui-pannel 分线。
+        if (grouped.isEmpty()) collectStuiPanels(html, grouped, lineName);
+        // 1.33：通用识别器策略链 —— maccms 模板也按同样顺序补试（S4–S8）。
+        if (grouped.isEmpty()) collectTabPanes(html, grouped, lineName);
+        if (grouped.isEmpty()) collectAnthology(html, grouped, lineName);
+        if (grouped.isEmpty()) collectPlayListBlocks(html, grouped, lineName);
+        if (grouped.isEmpty()) collectSidGroups(html, grouped, lineName);
+        if (grouped.isEmpty()) collectPlayerJson(html, grouped, lineName);
         // r362：无真实选集时用 JSON-LD 直链补一集（wangfei.tv：0 个 /vodplay/，29 个 artdetail）
         jsonLdFallback(vod, html, grouped, lineName);
         joinPlay(vod, grouped, lineName, null);
@@ -4215,24 +4255,49 @@ public class WebSpider extends Spider {
         String gIntro = clean(firstMatchGroup(html, "<div[^>]+(?:class|id)=\"[^\"]*(?:desc|intro|summary|juqing|plot)[^\"]*\"[^>]*>(.*?)</div>"));
         if (!TextUtils.isEmpty(gIntro)) vod.put("vod_content", gIntro);
         LinkedHashMap<String, List<String[]>> grouped = new LinkedHashMap<>();
-        // r249：只认明确播放路由（见 P_PLAY_ROUTE），并把「本页自身」剔掉，避免自链接成集。
-        Matcher e = P_PLAY_ROUTE.matcher(html);
-        int idx = 0;
-        java.util.Set<String> seenEp = new java.util.HashSet<>();
-        while (e.find()) {
-            String href = e.group(1);
-            if (samePage(href, id)) continue;
-            // r356：href 去重 —— ddys.la 详情页「立即播放」大按钮与选集区第 1 集同 href，
-            // 旧逻辑不去重 → 第 1 集出现两次（verify 实证 40→39）。所有站通用无回归。
-            if (!seenEp.add(href)) continue;
-            eps(grouped, "line1").add(new String[]{String.valueOf(++idx), clean(e.group(2)).isEmpty() ? ("第" + idx + "集") : clean(e.group(2)), href});
-            if (idx > 500) break;
-        }
         LinkedHashMap<String, String> lineName = new LinkedHashMap<>();
-        lineName.put("line1", "默认线路");
-        // 3.57 修复：URL 不在 P_PLAY_ROUTE 白名单、但有明确 playlistN 容器时，
+        // 1.31：先按页面真实线路容器（#playlistN）分组 —— 茶杯狐这类站有多条线路
+        // （QY/YK/TX/BL/CZ），旧逻辑 P_PLAY_ROUTE 先抓到集就全塞进一条“默认线路”，
+        // 选集不同、线路却合一块了。有容器就按容器分线，没有才退回单线路。
+        // 3.57 也靠它：URL 不在 P_PLAY_ROUTE 白名单、但有明确 playlistN 容器时，
         // 仍按网页真实线路/选集生成 VOD，不再退成单条“页面播放”。
-        if (grouped.isEmpty()) collectPlaylistTabs(html, grouped, lineName);
+        collectPlaylistTabs(html, grouped, lineName);
+        // 1.32：非 maccms 模板但用 stui 结构的站，也按 stui-pannel 分线（否则退回 P_PLAY_ROUTE 全并进默认线路）。
+        if (grouped.isEmpty()) collectStuiPanels(html, grouped, lineName);
+        // 1.33：通用识别器策略链 —— 按顺序试，某步产出有效线路就停，不再合并后续结果。
+        if (grouped.isEmpty()) collectTabPanes(html, grouped, lineName);       // S4 tab-pane/sea-tab
+        if (grouped.isEmpty()) collectAnthology(html, grouped, lineName);      // S5 anthology
+        if (grouped.isEmpty()) collectPlayListBlocks(html, grouped, lineName); // S6 通用播放列表块
+        if (grouped.isEmpty()) collectSidGroups(html, grouped, lineName);      // S7 URL sid 分组
+        if (grouped.isEmpty()) collectPlayerJson(html, grouped, lineName);     // S8 内嵌播放 JSON
+        if (grouped.isEmpty()) {
+            // r249：只认明确播放路由（见 P_PLAY_ROUTE），并把「本页自身」剔掉，避免自链接成集。
+            Matcher e = P_PLAY_ROUTE.matcher(html);
+            int idx = 0;
+            java.util.Set<String> seenEp = new java.util.HashSet<>();
+            while (e.find()) {
+                String href = e.group(1);
+                if (samePage(href, id)) continue;
+                // r356：href 去重 —— ddys.la 详情页「立即播放」大按钮与选集区第 1 集同 href，
+                // 旧逻辑不去重 → 第 1 集出现两次（verify 实证 40→39）。所有站通用无回归。
+                if (!seenEp.add(href)) continue;
+                eps(grouped, "line1").add(new String[]{String.valueOf(++idx), clean(e.group(2)).isEmpty() ? ("第" + idx + "集") : clean(e.group(2)), href});
+                if (idx > 500) break;
+            }
+            // 1.33 S10：兜底再认裸 .m3u8/.mp4 直链（G5）—— P_PLAY_ROUTE 不认裸直链。
+            Matcher bm = Pattern.compile("<a[^>]+href=\"([^\"]+\\.(?:m3u8|mp4)(?:[?#][^\"]*)?)\"[^>]*>(.*?)</a>",
+                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+            while (bm.find() && idx <= 500) {
+                String href = unescapeHtml(bm.group(1).trim());
+                if (TextUtils.isEmpty(href) || samePage(href, id)) continue;
+                if (!seenEp.add(href)) continue;
+                String nm = clean(bm.group(2));
+                if (isBadEpName(nm)) continue;
+                if (TextUtils.isEmpty(nm)) nm = "第" + (idx + 1) + "集";
+                eps(grouped, "line1").add(new String[]{String.valueOf(++idx), nm, href});
+            }
+            lineName.put("line1", "默认线路");
+        }
         if (grouped.isEmpty()) {
             // r344：合集/专辑型详情页 —— 页面本身不是播放页，而是同模式高频链接列表
             //（真机 18:05 both.folrl0a2w.cc/moviesets/AiCollection/：24 条 /video/\d+/ 主区链接，
@@ -4304,10 +4369,12 @@ public class WebSpider extends Spider {
                 String name = clean(links.group(2));
                 if (TextUtils.isEmpty(name)) name = clean(firstMatch(links.group(0), "title=[\"']([^\"']{1,80})[\"']"));
                 if (TextUtils.isEmpty(name)) name = "第" + (list.size() + 1) + "集";
+                // 1.34：选集名清洗（同 extractPlayLinks）。
+                String[] cleaned = cleanEp(name, list.size() + 1);
                 String order = firstMatch(href, ".*-(\\d+)/?(?:\\.html?)?(?:[?#].*)?$");
-                if (TextUtils.isEmpty(order)) order = firstMatch(name, "(\\d+)");
+                if (TextUtils.isEmpty(order)) order = cleaned[0];
                 if (TextUtils.isEmpty(order)) order = String.valueOf(list.size() + 1);
-                list.add(new String[]{order, name, href});
+                list.add(new String[]{order, cleaned[1], href});
             }
             if (list.isEmpty()) continue;
             grouped.put(key, list);
@@ -4315,6 +4382,303 @@ public class WebSpider extends Spider {
             total += list.size();
         }
         if (total > 0) log("playlist 结构选集 " + grouped.size() + " 线路 / " + total + " 集");
+    }
+
+    // 1.32：stui 模板（苹果 CMS）线路结构 —— 神马影院 smdy77.com 实证。
+    // 每个线路是一个 <div class="stui-pannel">，内有 <h3 class="title">线路名</h3>
+    // 和 <ul class="stui-content__playlist"> 选集列表，播放链接 /vodplay/{vid}-{sid}-{nid}.html。
+    // maccmsDetail 的 /vodplay/(\d+)-(\d+)-(\d+)/ 要求 vid 是数字，字母 slug（如 jcysqx）
+    // 匹配不到；且该结构没有 #playlistN tab，collectPlaylistTabs 也抽不到 → 退化成单条“页面播放”。
+    // 只认 stui-content__playlist 这个 ul（猜你喜欢是 stui-vodlist__bd，不会误认），
+    // 链接只收含播放路由的（过滤掉每组开头那个 /143.html 美女直播广告）。
+    private void collectStuiPanels(String html,
+                                   LinkedHashMap<String, List<String[]>> grouped,
+                                   LinkedHashMap<String, String> lineName) {
+        if (TextUtils.isEmpty(html)) return;
+        Matcher p = Pattern.compile(
+                "<h3[^>]*class=\"[^\"]*title[^\"]*\"[^>]*>([^<]{1,40})</h3>\\s*</div>\\s*<ul[^>]*class=\"[^\"]*stui-content__playlist[^\"]*\"[^>]*>(.*?)</ul>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        int total = 0;
+        while (p.find() && grouped.size() < 20) {
+            String name = clean(p.group(1));
+            if (TextUtils.isEmpty(name)) continue;
+            List<String[]> list = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+            Matcher links = Pattern.compile(
+                    "<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>",
+                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(p.group(2));
+            while (links.find() && list.size() < 1000) {
+                String href = unescapeHtml(links.group(1).trim());
+                String low = href.toLowerCase(Locale.ROOT);
+                if (TextUtils.isEmpty(href) || href.startsWith("#") || low.startsWith("javascript:")) continue;
+                if (!seen.add(href)) continue;
+                // 只收播放路由，过滤广告/外链
+                if (!(low.contains("/vodplay/") || low.contains("/play/") || low.contains("/v_play/")
+                        || low.contains("/bofang/") || low.contains("/player/") || low.contains("/watch/")
+                        || low.contains("/chapter/") || low.contains("/index.php/vod/play/"))) continue;
+                String epName = clean(links.group(2));
+                if (TextUtils.isEmpty(epName)) epName = clean(firstMatch(links.group(0), "title=\"([^\"]{1,80})\""));
+                if (TextUtils.isEmpty(epName)) epName = "第" + (list.size() + 1) + "集";
+                // 1.34：选集名清洗（同 extractPlayLinks）。
+                String[] cleaned = cleanEp(epName, list.size() + 1);
+                String order = firstMatch(href, ".*-(\\d+)/?(?:\\.html?)?(?:[?#].*)?$");
+                if (TextUtils.isEmpty(order)) order = cleaned[0];
+                if (TextUtils.isEmpty(order)) order = String.valueOf(list.size() + 1);
+                list.add(new String[]{order, cleaned[1], href});
+            }
+            if (list.isEmpty()) continue;
+            String key = "stui" + grouped.size();
+            grouped.put(key, list);
+            lineName.put(key, name);
+            total += list.size();
+        }
+        if (total > 0) log("stui-pannel 结构选集 " + grouped.size() + " 线路 / " + total + " 集");
+    }
+
+    // 1.34：选集名清洗（MarcoMovie EpisodeNameCleaner）—— 去推广水印/编码后缀，
+    // 认 S01E12 / 第X集 / EP12 / 纯数字。返回 [order, displayName]；解析不到集号时
+    // 用 fallback 序号，显示名保留清洗后的原名（不超过 26 字）。
+    private static String[] cleanEp(String raw, int fallback) {
+        EpisodeNameCleaner.CleanedEpisode c = EpisodeNameCleaner.clean(raw, null, fallback);
+        String name = c.shortLabel;
+        if (!TextUtils.isEmpty(c.subtitle)) name = name + " " + c.subtitle;
+        return new String[]{String.valueOf(c.episodeNumber), name};
+    }
+
+    // 1.33：通用识别器共用 —— 播放路由白名单（4.4 防误认）。
+    // href 必须含以下之一，或以 .m3u8/.mp4 结尾；其余（/artdetail/ 文章、/143.html 广告等）一律不要。
+    private static boolean isPlayRoute(String low) {
+        return low.contains("/vodplay/") || low.contains("/play/") || low.contains("/v_play/")
+                || low.contains("/bofang/") || low.contains("/player/") || low.contains("/watch/")
+                || low.contains("/chapter/") || low.contains("/index.php/vod/play/")
+                || low.endsWith(".m3u8") || low.endsWith(".mp4");
+    }
+
+    // 1.33：容器标题黑名单（4.4）—— 命中即跳过该容器（推荐区、剧情介绍等不是线路）。
+    private static boolean isBadLineTitle(String name) {
+        if (TextUtils.isEmpty(name)) return true;
+        String n = name.replaceAll("\\s+", "");
+        return n.contains("猜你喜欢") || n.contains("猜您喜欢") || n.contains("同类型")
+                || n.contains("热门推荐") || n.contains("相关推荐") || n.contains("剧情介绍")
+                || n.contains("下载地址") || n.contains("影片评论");
+    }
+
+    // 1.33：集名黑名单（4.4）。
+    private static boolean isBadEpName(String name) {
+        if (TextUtils.isEmpty(name)) return false;
+        String n = name.replaceAll("\\s+", "");
+        return n.contains("美女直播") || n.equals("1080P") || n.contains("下载地址");
+    }
+
+    // 1.33：从一块 HTML 里抽播放链接（共用）。只收播放路由链接，按 href 去重，集名过黑名单。
+    private int extractPlayLinks(String blockHtml, List<String[]> out, java.util.Set<String> seen) {
+        if (TextUtils.isEmpty(blockHtml)) return 0;
+        int added = 0;
+        Matcher links = Pattern.compile(
+                "<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(blockHtml);
+        while (links.find() && out.size() < 1000) {
+            String href = unescapeHtml(links.group(1).trim());
+            String low = href.toLowerCase(Locale.ROOT);
+            if (TextUtils.isEmpty(href) || href.startsWith("#") || low.startsWith("javascript:")) continue;
+            if (low.contains("/artdetail/") || low.contains("/news/") || low.contains("/article/")) continue;
+            if (!isPlayRoute(low)) continue;
+            if (!seen.add(href)) continue;
+            String epName = clean(links.group(2));
+            if (TextUtils.isEmpty(epName)) epName = clean(firstMatch(links.group(0), "title=\"([^\"]{1,80})\""));
+            if (isBadEpName(epName)) continue;
+            if (TextUtils.isEmpty(epName)) epName = "第" + (out.size() + 1) + "集";
+            // 1.34：选集名清洗 —— 去推广水印/编码后缀，认 S01E12/第X集/EP12，集号供排序。
+            String[] cleaned = cleanEp(epName, out.size() + 1);
+            String order = firstMatch(href, ".*-(\\d+)/?(?:\\.html?)?(?:[?#].*)?$");
+            if (TextUtils.isEmpty(order)) order = cleaned[0];
+            if (TextUtils.isEmpty(order)) order = String.valueOf(out.size() + 1);
+            out.add(new String[]{order, cleaned[1], href});
+            added++;
+        }
+        return added;
+    }
+
+    // 1.33 S4：tab-pane / sea-tab 容器 —— tab 列表 + 内容窗格按下标配对。
+    private void collectTabPanes(String html,
+                                 LinkedHashMap<String, List<String[]>> grouped,
+                                 LinkedHashMap<String, String> lineName) {
+        if (TextUtils.isEmpty(html)) return;
+        java.util.List<String> tabs = new ArrayList<>();
+        Matcher tm = Pattern.compile("<(?:ul|div)[^>]*id=\"sea-tab\"[^>]*>(.*?)</(?:ul|div)>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        if (tm.find()) {
+            Matcher a = Pattern.compile("<a[^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(tm.group(1));
+            while (a.find()) {
+                String n = clean(a.group(1));
+                if (!TextUtils.isEmpty(n) && !isBadLineTitle(n)) tabs.add(n);
+            }
+        }
+        if (tabs.isEmpty()) {
+            Matcher nm = Pattern.compile("<ul[^>]*class=\"[^\"]*nav-tabs[^\"]*\"[^>]*>(.*?)</ul>",
+                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+            if (nm.find()) {
+                Matcher a = Pattern.compile("<a[^>]*href=\"#[^\"]*\"[^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(nm.group(1));
+                while (a.find()) {
+                    String n = clean(a.group(1));
+                    if (!TextUtils.isEmpty(n) && !isBadLineTitle(n)) tabs.add(n);
+                }
+            }
+        }
+        if (tabs.isEmpty()) return;
+        java.util.List<String> panes = new ArrayList<>();
+        Matcher pm = Pattern.compile("<div[^>]*class=\"[^\"]*tab-pane[^\"]*\"[^>]*>(.*?)</div>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        while (pm.find()) panes.add(pm.group(1));
+        if (panes.isEmpty()) return;
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        int total = 0;
+        int n = Math.min(tabs.size(), panes.size());
+        for (int i = 0; i < n && grouped.size() < 20; i++) {
+            List<String[]> list = new ArrayList<>();
+            extractPlayLinks(panes.get(i), list, seen);
+            if (list.isEmpty()) continue;
+            String key = "tab" + grouped.size();
+            grouped.put(key, list);
+            lineName.put(key, tabs.get(i));
+            total += list.size();
+        }
+        if (total > 0) log("tab-pane 结构选集 " + grouped.size() + " 线路 / " + total + " 集");
+    }
+
+    // 1.33 S5：anthology-tab + anthology-list-box 容器 —— 标题块 + 列表块按下标配对。
+    private void collectAnthology(String html,
+                                  LinkedHashMap<String, List<String[]>> grouped,
+                                  LinkedHashMap<String, String> lineName) {
+        if (TextUtils.isEmpty(html)) return;
+        java.util.List<String> tabs = new ArrayList<>();
+        Matcher tm = Pattern.compile("<div[^>]*class=\"[^\"]*anthology-tab[^\"]*\"[^>]*>(.*?)</div>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        if (tm.find()) {
+            Matcher a = Pattern.compile("<a[^>]*>(.*?)</a>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(tm.group(1));
+            while (a.find()) {
+                String n = clean(a.group(1));
+                if (!TextUtils.isEmpty(n) && !isBadLineTitle(n)) tabs.add(n);
+            }
+        }
+        if (tabs.isEmpty()) return;
+        java.util.List<String> boxes = new ArrayList<>();
+        Matcher bm = Pattern.compile("<div[^>]*class=\"[^\"]*anthology-list-box[^\"]*\"[^>]*>(.*?)</div>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        while (bm.find()) boxes.add(bm.group(1));
+        if (boxes.isEmpty()) return;
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        int total = 0;
+        int n = Math.min(tabs.size(), boxes.size());
+        for (int i = 0; i < n && grouped.size() < 20; i++) {
+            List<String[]> list = new ArrayList<>();
+            extractPlayLinks(boxes.get(i), list, seen);
+            if (list.isEmpty()) continue;
+            String key = "anth" + grouped.size();
+            grouped.put(key, list);
+            lineName.put(key, tabs.get(i));
+            total += list.size();
+        }
+        if (total > 0) log("anthology 结构选集 " + grouped.size() + " 线路 / " + total + " 集");
+    }
+
+    // 1.33 S6：通用播放列表块 —— 依次试容器选择器，块内标题当线路名。
+    private void collectPlayListBlocks(String html,
+                                       LinkedHashMap<String, List<String[]>> grouped,
+                                       LinkedHashMap<String, String> lineName) {
+        if (TextUtils.isEmpty(html)) return;
+        String[] containers = {"play-list", "vod-play-list", "episode-list", "playlist", "stui-play__list"};
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        int total = 0;
+        for (String cls : containers) {
+            if (!grouped.isEmpty()) break;
+            Matcher cm = Pattern.compile(
+                    "<(?:div|ul)[^>]*class=\"[^\"]*" + Pattern.quote(cls) + "[^\"]*\"[^>]*>(.*?)</(?:div|ul)>",
+                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+            java.util.List<String> blocks = new ArrayList<>();
+            while (cm.find() && blocks.size() < 20) blocks.add(cm.group(1));
+            for (String block : blocks) {
+                String name = clean(firstMatch(block,
+                        "<[^>]*class=\"[^\"]*(?:play-title|line-name|playlist-title)[^\"]*\"[^>]*>([^<]{1,40})<"));
+                if (isBadLineTitle(name)) continue;
+                List<String[]> list = new ArrayList<>();
+                extractPlayLinks(block, list, seen);
+                if (list.isEmpty()) continue;
+                if (TextUtils.isEmpty(name)) name = "线路" + (grouped.size() + 1);
+                String key = "blk" + grouped.size();
+                grouped.put(key, list);
+                lineName.put(key, name);
+                total += list.size();
+                if (grouped.size() >= 20) break;
+            }
+        }
+        if (total > 0) log("播放列表块结构选集 " + grouped.size() + " 线路 / " + total + " 集");
+    }
+
+    // 1.33 S7：URL sid 分组推广 —— 任何播放路由链接，形如 -(sid)-(nid) 双数字尾缀且 ≥2 个不同 sid 就分组。
+    private void collectSidGroups(String html,
+                                  LinkedHashMap<String, List<String[]>> grouped,
+                                  LinkedHashMap<String, String> lineName) {
+        if (TextUtils.isEmpty(html)) return;
+        Matcher e = P_PLAY_ROUTE.matcher(html);
+        LinkedHashMap<String, List<String[]>> bySid = new LinkedHashMap<>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        while (e.find()) {
+            String href = e.group(1);
+            if (TextUtils.isEmpty(href)) continue;
+            String low = href.toLowerCase(Locale.ROOT);
+            if (low.startsWith("#") || low.startsWith("javascript:")) continue;
+            if (!seen.add(href)) continue;
+            // 从 URL 尾部取 -(sid)-(nid)（贪婪 .* 取最后一对数字，即 sid-nid）
+            String sid = firstMatch(href, ".*-(\\d+)-\\d+/?(?:\\.html?)?(?:[?#].*)?$");
+            String nid = firstMatch(href, ".*-\\d+-(\\d+)/?(?:\\.html?)?(?:[?#].*)?$");
+            if (TextUtils.isEmpty(sid) || TextUtils.isEmpty(nid)) continue;
+            String epName = clean(e.group(2));
+            if (isBadEpName(epName)) continue;
+            if (TextUtils.isEmpty(epName)) epName = "第" + nid + "集";
+            // 1.34：选集名清洗（显示名）；集号仍用 URL 的 nid（可靠）。
+            String[] cleaned = cleanEp(epName, Integer.parseInt(nid));
+            List<String[]> eps = bySid.get(sid);
+            if (eps == null) {
+                eps = new ArrayList<>();
+                bySid.put(sid, eps);
+            }
+            eps.add(new String[]{nid, cleaned[1], href});
+        }
+        // 只有 ≥2 个不同 sid 才算分线，否则退回（单 sid 时 S10 兜底会处理）
+        if (bySid.size() < 2) return;
+        int total = 0;
+        for (java.util.Map.Entry<String, List<String[]>> en : bySid.entrySet()) {
+            if (en.getValue().isEmpty()) continue;
+            String key = "sid" + en.getKey();
+            grouped.put(key, en.getValue());
+            lineName.put(key, "线路" + en.getKey());
+            total += en.getValue().size();
+        }
+        if (total > 0) log("URL sid 分组选集 " + grouped.size() + " 线路 / " + total + " 集");
+    }
+
+    // 1.33 S8：内嵌播放 JSON —— player_aaaa / player_data / player_config 里的 url/from。
+    private void collectPlayerJson(String html,
+                                   LinkedHashMap<String, List<String[]>> grouped,
+                                   LinkedHashMap<String, String> lineName) {
+        if (TextUtils.isEmpty(html)) return;
+        Matcher m = Pattern.compile(
+                "var\\s+player_(?:aaaa|data|config)\\s*=\\s*\\{([^}]*)\\}",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        if (!m.find()) return;
+        String body = m.group(1);
+        String url = firstMatch(body, "\"url\"\\s*:\\s*\"([^\"]+)\"");
+        if (TextUtils.isEmpty(url)) url = firstMatch(body, "'url'\\s*:\\s*'([^']+)'");
+        if (TextUtils.isEmpty(url)) return;
+        String from = firstMatch(body, "\"from\"\\s*:\\s*\"([^\"]+)\"");
+        if (TextUtils.isEmpty(from)) from = firstMatch(body, "'from'\\s*:\\s*'([^']+)'");
+        if (TextUtils.isEmpty(from)) from = "默认线路";
+        List<String[]> list = new ArrayList<>();
+        list.add(new String[]{"1", "正片", url});
+        grouped.put("pjson", list);
+        lineName.put("pjson", clean(from));
+        log("player_aaaa 内嵌 JSON 选集 1 线路 / 1 集");
     }
 
     /** r249：判两个地址是否同一页（忽略协议尾斜杠与 query），用于剔掉详情页自链接。 */
@@ -4342,6 +4706,29 @@ public class WebSpider extends Spider {
         return list;
     }
 
+    /**
+     * 选集去广告（missav 2026-11-27 实证）：详情页 Details 下方 LIVE 横条、右下角浮动广告
+     * 的 iframe/跳转链接不是选集，却被当成选集抓进来（FC2-PPV-4752079 选集混进
+     * 258825095/276803765 两个 9 位直播模特 ID，258825095 是 7 秒广告片）。
+     * 判据（任一命中即广告）：
+     * ① 含直播/广告追踪参数 modelId=/campaignId=/campaignType=/trafficType=/trafficSubtype=/
+     *    utm_source=/utm_medium=/utm_campaign=/landing=WidgetV4；
+     * ② host 是已知广告域（go.myavlive.com、go.gasipedibexide.com、exc.es344.com）。
+     * 只认本站视频链接：外站广告链接一律排除；同站链接与 .m3u8/.mp4 直链不受影响。
+     * （未做全站同 host 强校验：个别站播放页可能挂在异域，误杀代价大；广告参数已足够挡住实证的广告。）
+     */
+    private static boolean isAdEpLink(String href) {
+        if (TextUtils.isEmpty(href)) return false;
+        String low = href.toLowerCase(Locale.ROOT);
+        if (low.contains("modelid=") || low.contains("campaignid=") || low.contains("campaigntype=")
+                || low.contains("traffictype=") || low.contains("trafficsubtype=")
+                || low.contains("utm_source=") || low.contains("utm_medium=") || low.contains("utm_campaign=")
+                || low.contains("landing=widgetv4")) return true;
+        String h = hostOf(href);
+        if (TextUtils.isEmpty(h)) return false;
+        return h.endsWith("myavlive.com") || h.endsWith("gasipedibexide.com") || h.endsWith("es344.com");
+    }
+
     /** 把「线路 → 剧集」拼成壳要的 vod_play_from / vod_play_url。 */
     private void joinPlay(JSONObject vod, LinkedHashMap<String, List<String[]>> grouped, LinkedHashMap<String, String> lineName, String forceKey) throws Exception {
         StringBuilder from = new StringBuilder();
@@ -4352,15 +4739,21 @@ public class WebSpider extends Spider {
             eps.sort((a, b) -> parseInt(a[0], 0) - parseInt(b[0], 0));
             String name = lineName.get(entry.getKey());
             if (TextUtils.isEmpty(name)) name = forceKey != null ? "默认线路" : ("线路" + entry.getKey());
+            // 先拼本线路的选集串，过滤广告链接；整条全是广告则不留空线路
+            StringBuilder lineUrls = new StringBuilder();
+            for (int i = 0; i < eps.size(); i++) {
+                String href = abs(eps.get(i)[2]);
+                if (isAdEpLink(href)) continue;   // 选集去广告：外站广告链接不当选集
+                if (lineUrls.length() > 0) lineUrls.append("#");
+                lineUrls.append(eps.get(i)[1]).append("$").append(href);
+            }
+            if (lineUrls.length() == 0) continue;
             if (from.length() > 0) {
                 from.append("$$$");
                 urls.append("$$$");
             }
             from.append(name);
-            for (int i = 0; i < eps.size(); i++) {
-                if (i > 0) urls.append("#");
-                urls.append(eps.get(i)[1]).append("$").append(abs(eps.get(i)[2]));
-            }
+            urls.append(lineUrls);
         }
         vod.put("vod_play_from", from.toString());
         vod.put("vod_play_url", urls.toString());
@@ -4555,6 +4948,27 @@ public class WebSpider extends Spider {
 
     // ------------------------------------------------------------------ 搜索
 
+    /**
+     * 1.28：搜索结果关键词校验 —— 候选搜索页返回的条目标题里至少一个要含关键词，
+     * 否则说明这个地址根本不是搜索结果页（错地址常回 200 + 首页/热门页），
+     * 采纳它就会出现「搜的东西和名字对不上」。返回 false 时调用方换下一个候选地址。
+     * 归一化：去空白与标点、忽略大小写；关键词本身被去空时放行（不误杀）。
+     */
+    private static boolean searchHit(JSONArray list, String key) {
+        if (list == null || list.length() == 0 || TextUtils.isEmpty(key)) return false;
+        String kw = key.replaceAll("[\\s\\p{P}]+", "").toLowerCase(Locale.ROOT);
+        if (TextUtils.isEmpty(kw)) return true;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject o = list.optJSONObject(i);
+            if (o == null) continue;
+            String name = o.optString("vod_name", "");
+            if (TextUtils.isEmpty(name)) continue;
+            String n = name.replaceAll("[\\s\\p{P}]+", "").toLowerCase(Locale.ROOT);
+            if (!TextUtils.isEmpty(n) && (n.contains(kw) || kw.contains(n))) return true;
+        }
+        return false;
+    }
+
     @Override
     public String searchContent(String key, boolean quick) {
         return searchContent(key, quick, "1");
@@ -4592,11 +5006,20 @@ public class WebSpider extends Spider {
                     String u = applySearchPage(ep.replace("{kw}", kw), page);
                     list = "maccmsphp".equals(template) ? maccmsPhpItems(getCap(u), 0) : maccmsItems(getCap(u), 0);
                     log("搜索尝试 " + u + " -> " + list.length() + " 条");
+                    // 1.28：标题无一含关键词说明这地址不是搜索结果页（错地址常回首页/热门），不采纳，走老路由
+                    if (list.length() > 0 && !searchHit(list, key)) {
+                        log("搜索结果与关键词不符，丢弃 " + u);
+                        list = new JSONArray();
+                    }
                 }
                 if (list.length() == 0) {
                     String u = root + indexPath + "/vod/search.html?wd=" + kw + (page > 1 ? "&page=" + page : "");
                     list = "maccmsphp".equals(template) ? maccmsPhpItems(getCap(u), 0) : maccmsItems(getCap(u), 0);
                     log("搜索尝试(老路由) " + u + " -> " + list.length() + " 条");
+                    if (list.length() > 0 && !searchHit(list, key)) {
+                        log("搜索结果与关键词不符，丢弃(老路由) " + u);
+                        list = new JSONArray();
+                    }
                 }
             } else {
                 // r349：generic 搜索候选链 —— 真机日志实证旧版 4 个写死路径全部不匹配真实站点
@@ -4609,11 +5032,16 @@ public class WebSpider extends Spider {
                         : new String[]{"/search/?wd={kw}", "/search/?keyword={kw}", "/search/{kw}.html",
                         "/index.php/vod/search.html?wd={kw}", "/?s={kw}", "/vodsearch/{kw}----------1---.html",
                         "/cn/search/{kw}", "/search/{kw}", "/search.html?wd={kw}", "/?q={kw}"};
+                // 1.29：翻页时把每个模板展开成该站可能的分页地址（路径型分页每站不同），按顺序试，
+                // 第一个返回含关键词结果的胜出。第 1 页不展开（原样）。
+                List<String> tryUrls = new ArrayList<>();
                 for (String tpl : urls) {
-                    String u = tpl.replace("{kw}", kw);
-                    if (!u.startsWith("http")) u = abs(u);
-                    // query 型模板带分页（路径型分页每站不同，第一版不拼，返回第 1 页内容）
-                    if (page > 1 && u.contains("?") && !u.contains("page=")) u += "&page=" + page;
+                    String base = tpl.replace("{kw}", kw);
+                    if (!base.startsWith("http")) base = abs(base);
+                    if (page <= 1) tryUrls.add(base);
+                    else tryUrls.addAll(searchPageUrls(base, page));
+                }
+                for (String u : tryUrls) {
                     String searchHtml = getCap(u);
                     // r356：搜索页被验证码/盾拦截时明确留痕 —— ddys.la 搜索页是「系统安全验证」
                     // 页（3426B），genericItems 抽 0 条但日志只显示「-> 0 条」，分不清是没结果还是被拦。
@@ -4623,7 +5051,12 @@ public class WebSpider extends Spider {
                     }
                     list = genericItems(searchHtml, 0);
                     log("搜索尝试 " + u + " -> " + list.length() + " 条");
-                    if (list.length() > 0) break;
+                    // 1.28：有结果才采纳不够——错地址常回 200 + 首页/热门页，标题无一含关键词就丢弃、换下一个地址
+                    if (list.length() > 0) {
+                        if (searchHit(list, key)) break;
+                        log("搜索结果与关键词不符，丢弃 " + u);
+                        list = new JSONArray();
+                    }
                     // r359：壳站搜索渲染兜底 —— k84h5x 全站 ap-d 加密壳（搜索页纯 HTTP 零链接），
                     // 只对壳页触发：正常站搜索 0 结果不多花 25 秒。
                     // r360：判据扩展到 XOR document.write 加密站（sm455 型，与 detail 兜底同源），
@@ -4634,7 +5067,11 @@ public class WebSpider extends Spider {
                             String rh = WebFetch.fetch(u, hd, 25000);
                             list = genericItems(rh, 0);
                             log("搜索渲染兜底（加密壳）" + u + " -> " + list.length() + " 条");
-                            if (list.length() > 0) break;
+                            if (list.length() > 0) {
+                                if (searchHit(list, key)) break;
+                                log("搜索结果与关键词不符，丢弃（加密壳）" + u);
+                                list = new JSONArray();
+                            }
                         } catch (Throwable e) {
                             log("搜索渲染兜底（加密壳）异常 " + e);
                         }
@@ -7463,6 +7900,8 @@ public class WebSpider extends Spider {
         // 修正后：大图 ≥8 → 本页就是图集，不当合集（交给 pics:// 链路）。
         if (collectBigImages(html).size() >= 8) return null;
         List<String[]> eps = collectPageEpisodes(html);
+        // 选集去广告：先把外站广告链接剔掉，不让它计入合集条数（missav 实证：LIVE 横条广告 modelId 链接会混进来）
+        eps.removeIf(e -> e.length > 1 && isAdEpLink(e[1]));
         // r456：详情页形态判否 —— 抽到的条目若全部不属于当前条目 vid（详情页推荐位/侧栏），
         // 它们不是本条选集（真机实证：cghjs /vod/detail/id/156298.html 推荐位 16 条全异 vid 被当「合集 16 集」，
         // 用户点开全是别的视频）。条目 URL 里含 /id/<当前vid>/ 即算同条。

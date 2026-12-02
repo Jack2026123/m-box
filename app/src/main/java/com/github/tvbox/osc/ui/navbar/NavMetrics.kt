@@ -2,8 +2,38 @@ package com.github.tvbox.osc.ui.navbar
 
 import com.github.tvbox.osc.ui.WindowWidthClass
 import com.github.tvbox.osc.ui.theme.GLASS_BACKDROP_BAND_MARGIN_DP
+import com.github.tvbox.osc.util.KV
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 object NavMetrics {
+
+    // 1.92：侧边栏位置（左/右/下），存在 KV，默认左边；选“下”时导航走底部栏。
+    enum class RailSide { Left, Right, Bottom }
+
+    private const val KEY_RAIL_SIDE = "nav_rail_side"
+
+    private val mutableRailSide = MutableStateFlow(currentRailSide())
+
+    val railSideFlow: StateFlow<RailSide> = mutableRailSide
+
+    fun currentRailSide(): RailSide = when (KV.get(KEY_RAIL_SIDE, "left")) {
+        "right" -> RailSide.Right
+        "bottom" -> RailSide.Bottom
+        else -> RailSide.Left
+    }
+
+    fun setRailSide(side: RailSide) {
+        KV.put(
+            KEY_RAIL_SIDE,
+            when (side) {
+                RailSide.Right -> "right"
+                RailSide.Bottom -> "bottom"
+                RailSide.Left -> "left"
+            },
+        )
+        mutableRailSide.value = side
+    }
 
     const val MARGIN_DP = 12
 

@@ -2,6 +2,7 @@ package com.github.tvbox.osc.sourcedata
 
 import com.github.catvod.crawler.SpiderDebug
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.api.loader.SiteLiveHost
 import com.github.tvbox.osc.bean.AbsSortXml
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.SourceBean
@@ -146,6 +147,19 @@ class SortLoader(
                 SpiderDebug.logDispatch("home: site=" + (sourceBean.name ?: "") + "(" + (sourceBean.key ?: "") + ")")
                 val json = SpiderReaper.track(sp) { sp.homeContent(true) }
                 SpiderDebug.logDispatchResult(json)
+                // 1.39：真实域名兜底（muse-build 做法）——重定向站首页加载后，记蜘蛛实际请求的域名。
+                // 只给重定向站记（api/ext 含 [工具:）：py 源蜘蛛最后一次请求常是配置站/CDN，记了会把
+                // 网页主页带偏（muse-build v89 踩过）；重定向站的蜘蛛会跟随跳转链到真实站，最后一次
+                // 请求就是真实域名，记它才对。解析主页时 SiteLiveHost 在第 5 步读它，当兜底。
+                // 不清别的站：SiteLiveHost 按源 key 存、解析按 key 取，不会串站；10 分钟过期自清。
+                try {
+                    val api = sourceBean.api.orEmpty()
+                    val ext = sourceBean.ext.orEmpty()
+                    if (api.contains("[工具:") || ext.contains("[工具:")) {
+                        SpiderDebug.lastSpiderOrigin()?.let { SiteLiveHost.note(sourceBean.key, it) }
+                    }
+                } catch (_: Exception) {
+                }
                 json
             }, sourceBean.getPlayTimeoutSeconds() * 1000L, "echo--getSort--" + sourceBean.key)
         }

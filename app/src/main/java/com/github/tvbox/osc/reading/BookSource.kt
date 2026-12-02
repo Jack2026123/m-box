@@ -35,6 +35,7 @@ class BookSource(val raw: JSONObject) {
     fun infoRule(key: String): String = ruleBookInfo?.optString(key).orEmpty()
     fun tocRule(key: String): String = ruleToc?.optString(key).orEmpty()
     fun contentRule(key: String): String = ruleContent?.optString(key).orEmpty()
+    fun exploreRule(key: String): String = ruleExplore?.optString(key).orEmpty()
 
     /** Stable identity inside a pack: the declared source URL, name as fallback. */
     val sourceKey: String get() = bookSourceUrl.ifBlank { bookSourceName }

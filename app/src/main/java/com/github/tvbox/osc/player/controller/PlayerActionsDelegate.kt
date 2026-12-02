@@ -17,6 +17,7 @@ import com.github.tvbox.osc.player.PlayerCodecStats
 import com.github.tvbox.osc.player.PlayerHelper
 import com.github.tvbox.osc.player.imagesearch.ImageSearchApi
 import com.github.tvbox.osc.player.imagesearch.ImageSearchPlay
+import com.github.tvbox.osc.player.imagesearch.ReverseImageApi
 import com.github.tvbox.osc.player.state.ImageSearchSheetState
 import com.github.tvbox.osc.player.state.LockVisibility
 import com.github.tvbox.osc.player.state.PlayerActions
@@ -395,36 +396,55 @@ internal class PlayerActionsDelegate(private val host: VideoPlayerController) : 
                     }
                 }
             },
+            // 1.94 二合一：截帧只写一次，找片 / 找图出处共用。TextureView 主线程
+            // 直接拿图；SurfaceView（默认）主线程拿不到，后台线程再调一次走
+            // PixelCopy；都拿不到报“截不到当前帧”。压图照抄 py：长边 1024、
+            // JPEG q0.85。
             onSearch = { callback ->
-                val direct = try {
+                captureFrame { jpg, err ->
+                    if (jpg != null) ImageSearchApi.search(jpg, callback)
+                    else callback.onError(err ?: "图片太小或读不出来")
+                }
+            },
+            onReverseSearch = { callback ->
+                captureFrame { jpg, err ->
+                    if (jpg != null) ReverseImageApi.search(jpg, callback)
+                    else callback.onError(err ?: "图片太小或读不出来")
+                }
+            },
+        )
+    }
+
+    /**
+     * 截当前帧并压成 JPEG，回调 (jpg, err)：jpg 非空即成功，err 是失败文案。
+     * 直接截不到就后台线程再截一次（SurfaceView 走 PixelCopy）。
+     */
+    private fun captureFrame(done: (ByteArray?, String?) -> Unit) {
+        val direct = try {
+            host.videoView?.doScreenShot()
+        } catch (e: Throwable) {
+            LOG.e("avscan", e)
+            null
+        }
+        if (direct != null) {
+            val jpg = ImageSearchApi.compressFrame(direct)
+            if (jpg != null) done(jpg, null) else done(null, "图片太小或读不出来")
+        } else {
+            Thread({
+                val shot = try {
                     host.videoView?.doScreenShot()
                 } catch (e: Throwable) {
                     LOG.e("avscan", e)
                     null
                 }
-                if (direct != null) {
-                    val jpg = ImageSearchApi.compressFrame(direct)
-                    if (jpg != null) ImageSearchApi.search(jpg, callback)
-                    else callback.onError("图片太小或读不出来")
+                if (shot != null) {
+                    val jpg = ImageSearchApi.compressFrame(shot)
+                    if (jpg != null) done(jpg, null) else done(null, "图片太小或读不出来")
                 } else {
-                    Thread({
-                        val shot = try {
-                            host.videoView?.doScreenShot()
-                        } catch (e: Throwable) {
-                            LOG.e("avscan", e)
-                            null
-                        }
-                        if (shot != null) {
-                            val jpg = ImageSearchApi.compressFrame(shot)
-                            if (jpg != null) ImageSearchApi.search(jpg, callback)
-                            else callback.onError("图片太小或读不出来")
-                        } else {
-                            callback.onError("截不到当前帧")
-                        }
-                    }, "avscan-capture").start()
+                    done(null, "截不到当前帧")
                 }
-            },
-        )
+            }, "avscan-capture").start()
+        }
     }
 
     private var lastDecodeToggleMs = 0L

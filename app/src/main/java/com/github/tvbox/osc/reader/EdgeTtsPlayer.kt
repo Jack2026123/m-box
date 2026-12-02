@@ -216,6 +216,8 @@ class EdgeTtsPlayer(private val appContext: Context) {
 
     private suspend fun synthesizeBytes(text: String): ByteArray =
         suspendCancellableCoroutine { cont ->
+            // 1.52：朗读声音取阅读设置里的选择（未设置则用默认晓晓）。
+            val voiceName = ReaderStore.novelSettings().ttsVoice.ifBlank { VOICE_NAME }
             val connectionId = UUID.randomUUID().toString().replace("-", "")
             val requestId = UUID.randomUUID().toString().replace("-", "")
             val url = "wss://speech.platform.bing.com/consumer/speech/synthesize" +
@@ -242,7 +244,7 @@ class EdgeTtsPlayer(private val appContext: Context) {
                             "\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}"
                     )
                     val ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' " +
-                        "xml:lang='zh-CN'><voice name='$VOICE_NAME'>" +
+                        "xml:lang='zh-CN'><voice name='$voiceName'>" +
                         "<prosody pitch='+0Hz' rate='+0%' volume='+0%'>" +
                         escapeXml(text) +
                         "</prosody></voice></speak>"

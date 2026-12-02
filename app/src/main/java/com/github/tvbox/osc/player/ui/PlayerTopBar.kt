@@ -190,7 +190,8 @@ private fun RowScope.PlayerActionIconButton(
     controlId: String? = null,
 ) {
     // 3.07 第二阶段 C-edit：隐藏后不渲染（设置页可恢复）。
-    if (controlId != null && ControlThemeStore.isElementHidden(controlId)) return
+    // 1.77：本播放器要藏的（小程序页）也不渲染。
+    if (controlId != null && (ControlThemeStore.isElementHidden(controlId) || controlId in LocalHiddenPlayerControls.current)) return
     Box(
         // 3.07：只套轻量外观；点按仍走内层 Image 的 playerPressEffect（图标区，不缩点按区）。
         (if (expand) Modifier.weight(1f).height(box) else Modifier.size(box))

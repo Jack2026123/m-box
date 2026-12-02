@@ -2,6 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
@@ -13,6 +14,7 @@ plugins {
 configurations.all {
     exclude(group = "androidx.activity", module = "activity-ktx")
     exclude(group = "androidx.lifecycle", module = "lifecycle-runtime-ktx")
+    exclude(group = "androidx.lifecycle", module = "lifecycle-livedata-core-ktx")
     exclude(group = "androidx.compose.runtime", module = "runtime-annotation-jvm")
 }
 
@@ -25,8 +27,8 @@ android {
         applicationId = "com.github.avbox.osc.mod"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 311
-        versionName = "1.27"
+        versionCode = 386
+        versionName = "2.02"
         multiDexEnabled = true
         ndk {
             abiFilters += setOf("arm64-v8a")
@@ -54,7 +56,11 @@ android {
                 "META-INF/**/NOTICE.txt", "META-INF/**/NOTICE",
                 // 不同版本同库的 .version 元数据文件也会同名冲突，运行时用不上
                 // （**/ 至少要一级目录，直接在 META-INF/ 下的文件要用 META-INF/*.version）
-                "META-INF/*.version", "META-INF/**/*.version"
+                "META-INF/*.version", "META-INF/**/*.version",
+                // 1.81：legado 依赖（hutool / markwon 等）带来的 META-INF 元数据，同名多份会冲突出错
+                "META-INF/INDEX.LIST", "META-INF/*.LIST",
+                "META-INF/LICENSE.md", "META-INF/NOTICE.md",
+                "META-INF/AL2.0", "META-INF/LGPL2.1"
             )
         }
     }
@@ -66,10 +72,6 @@ android {
     sourceSets {
         getByName("main") {
             java.directories += "src/python/java"
-            // AGP 9 内置 Kotlin 后，java.directories 不再自动带上 Kotlin
-            // 源码，src/python/java 下的 pyLoader / PythonLoader 编译不到，
-            // 导致 compileDebugKotlin 报 Unresolved reference，必须显式加。
-            kotlin.directories += "src/python/java"
         }
     }
 
@@ -92,7 +94,7 @@ android {
         }
         release {
             isMinifyEnabled = true
-            isShrinkResources = true
+            isShrinkResources = false
             // 签名：.key/app-release.jks 不存在时自动退化用 debug 证书（配置在 signingConfigs 里判断），
             // 所以这个仓库不带 jks 也能出 release 包，只是证书显示为 Android Debug。
             signingConfigs.findByName("release")?.let { signingConfig = it }
@@ -202,6 +204,16 @@ dependencies {
 
     implementation(project(":quickjs"))
     implementation(project(":pyramid"))
+    // 1.81：开源阅读 legado 源码模块并入
+    // legado 带 media3 1.8.0 的 datasource-okhttp / smoothstreaming，与 app/libs 里
+    // 本地 media3 aar（1.11.1）是同一批类，排除 Maven 那份，用本地的。
+    implementation(project(":legado:app")) {
+        exclude(group = "androidx.media3", module = "media3-datasource-okhttp")
+        exclude(group = "androidx.media3", module = "media3-exoplayer-smoothstreaming")
+    }
+
+    // 1.49：小程序改用 Rhino（海阔原版同款引擎，魔影也是它）；QuickJS 保留给 .js 源蜘蛛用
+    implementation("org.mozilla:rhino:1.7.14")
 
     implementation(libs.xx.permissions)
     implementation(libs.jsoup)

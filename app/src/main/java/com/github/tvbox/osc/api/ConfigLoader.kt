@@ -16,6 +16,7 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.HistoryHelper
 import com.github.tvbox.osc.util.KV
 import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import com.github.tvbox.osc.util.MD5
 import com.github.tvbox.osc.util.PermissionHelper
 import com.github.tvbox.osc.util.PySourcePack
@@ -39,9 +40,11 @@ class ConfigLoader(private val owner: ApiConfig) {
     private fun runLoadConfig(useCache: Boolean, callback: ApiConfig.LoadConfigCallback, activity: Activity?) {
         val apiUrl = KV.get(HawkConfig.API_URL, "")
         if (apiUrl.isEmpty()) {
+            DiagLog.log("sub: loadConfig fail, apiUrl empty")
             callback.error("-1")
             return
         }
+        DiagLog.log("sub: loadConfig apiUrl=$apiUrl useCache=$useCache")
         val cache = File(requireNotNull(App.getInstance()) { "app instance not ready" }.getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl))
         if (useCache && cache.exists() && isRemoteSource(apiUrl)) {
             try {

@@ -331,7 +331,7 @@ class PlaybackStarter(private val host: Host) {
         if (!target.startsWith("data:application")) {
             EventBus.getDefault().post(RefreshEvent(RefreshEvent.TYPE_REFRESH, target))
         }
-        if (!KV.get(HawkConfig.M3U8_PURIFY, false)) {
+        if (!KV.get(HawkConfig.M3U8_PURIFY, true)) {
             goPlayUrl(target, headers)
             return
         }

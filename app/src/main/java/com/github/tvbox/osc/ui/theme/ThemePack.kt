@@ -51,6 +51,7 @@ object ThemePackStore {
 
     /** 已导入的包（按 KV 列表顺序；theme.json 缺失或损坏的包跳过）。 */
     fun list(context: Context): List<ThemePack> {
+        installBuiltins(context)
         val ids = readIdList()
         val out = ArrayList<ThemePack>()
         for (id in ids) {
@@ -63,6 +64,45 @@ object ThemePackStore {
             out.add(ThemePack(preset.id, preset.name, preset.subtitle, preset, wallpaper, capsuleStyle, capsuleBaseColor))
         }
         return out
+    }
+
+    private const val KEY_BUILTINS_INSTALLED = "theme_pack_builtins_v1"
+
+    /**
+     * 1.92：应用自带 10 套主题包（assets/theme_packs/，主人发来的那 10 套，原样打进应用）。
+     * 首次进主题包列表时装一次：已导入过的 id 跳过（不覆盖主人已有的包），删了的包不再重装。
+     */
+    fun installBuiltins(context: Context) {
+        if (KV.get(KEY_BUILTINS_INSTALLED, false)) return
+        KV.put(KEY_BUILTINS_INSTALLED, true)
+        val names = try {
+            context.assets.list("theme_packs").orEmpty()
+        } catch (e: Exception) {
+            return
+        }
+        for (name in names) {
+            try {
+                val jsonText = context.assets.open("theme_packs/$name/theme.json")
+                    .bufferedReader().use { it.readText() }
+                val preset = parseThemeJson(JSONObject(jsonText)) ?: continue
+                if (readIdList().contains(preset.id)) continue
+                val dir = packDir(context, preset.id)
+                dir.mkdirs()
+                java.io.File(dir, "theme.json").writeText(jsonText)
+                try {
+                    context.assets.open("theme_packs/$name/wallpaper.jpg").use { input ->
+                        java.io.File(dir, "wallpaper.jpg").outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                } catch (e: Exception) {
+                    // 没壁纸的包也能用
+                }
+                addId(preset.id)
+            } catch (e: Exception) {
+                // 坏包跳过
+            }
+        }
     }
 
     private fun readIdList(): List<String> {

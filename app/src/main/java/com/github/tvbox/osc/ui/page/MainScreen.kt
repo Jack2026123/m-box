@@ -11,10 +11,13 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -39,9 +44,7 @@ import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,12 +82,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.rememberLifecycleOwner
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.github.avbox.osc.novel.LegadoEntry
 import com.github.tvbox.osc.R
-import com.github.tvbox.osc.player.ui.findActivityOrNull
 import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.ui.activity.BrowserActivity
 import com.github.tvbox.osc.ui.activity.LivePlayActivity
@@ -132,14 +132,21 @@ object ReadingShelfStatusBar {
 
 private enum class AppTab(@StringRes val labelRes: Int, @DrawableRes val icon: Int) {
     HOME(R.string.tab_home, R.drawable.ic_tab_home),
-    RECORDS(R.string.tab_records, R.drawable.ic_tab_records),
+    // 1.85：底部导航加阅读（WenCore 同款）：点 📖 直接进 Legado 书架，不占
+    // pager 页（pagerTabs 把它过滤掉），选中态永远不落在它身上。
+    // 1.87：网页源排在阅读后面（第 3 位），记录挪到网页源后面。
+    // 1.87：图标改用以前配置管理里阅读前面的 logo（ic_config_reading，翻开的书），
+    // 不用 WenCore 那个合起来的书（ic_tab_novel）。
+    NOVEL(R.string.reading_tab, R.drawable.ic_config_reading),
     WEB(R.string.tab_web, R.drawable.ic_web_source),
+    RECORDS(R.string.tab_records, R.drawable.ic_tab_records),
     SETTINGS(R.string.tab_mine, R.drawable.ic_tab_mine),
 }
 
 /** 底部导航键（与 ControlThemeStore.DEFAULT_HOME_NAV_KEYS 一一对应）。3.73：追剧槽位换成网页 tab，键仍用 "following"，存过的导航顺序/隐藏态继续对得上这个槽位。 */
 private fun navKey(tab: AppTab): String = when (tab) {
     AppTab.HOME -> "home"
+    AppTab.NOVEL -> "novel"
     AppTab.RECORDS -> "records"
     AppTab.WEB -> "following"
     AppTab.SETTINGS -> "settings"
@@ -217,7 +224,10 @@ private fun BootErrorDialog(msg: String) {
 private fun MainContent() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pagerState = rememberPagerState(pageCount = { AppTab.entries.size })
+    // 1.85：阅读不占 pager 页（WenCore 同款 pagerTabs）：pager 只翻 4 个真页面，
+    // 底部栏照常显示 5 个（含阅读），点阅读直接起 Legado。
+    val pagerTabs = AppTab.entries.filter { it != AppTab.NOVEL }
+    val pagerState = rememberPagerState(pageCount = { pagerTabs.size })
     val homeViewModel: HomeViewModel = viewModel()
 
     // 1.50 当前页面记录：点首页记首页（当前首页源）。
@@ -282,10 +292,13 @@ private fun MainContent() {
             }
         }
     }
-    var lastNonWebTab by remember { mutableIntStateOf(AppTab.HOME.ordinal) }
+    var lastNonWebTab by remember { mutableIntStateOf(pagerTabs.indexOf(AppTab.HOME)) }
     LaunchedEffect(pagerState.targetPage) {
-        if (pagerState.targetPage != AppTab.WEB.ordinal) lastNonWebTab = pagerState.targetPage
+        if (pagerTabs[pagerState.targetPage] != AppTab.WEB) lastNonWebTab = pagerState.targetPage
     }
+    // 1.85：底部 📖 点按：直接进 Legado 书架（进阅读前 LegadoEntry 先补调
+    // DefaultData.upVersion() 导入 4 个默认订阅源，含源仓库）。
+    val openNovel: () -> Unit = { LegadoEntry.start(context) }
     val openWebTab: () -> Unit = remember(homeSource) {
         {
             val source = homeSource
@@ -316,6 +329,14 @@ private fun MainContent() {
     // r481：视频壁纸与图片壁纸二选一；下面透明/底栏/氛围的判断都按任一在位算。
     val videoWallpaperFile = com.github.tvbox.osc.ui.theme.WallpaperStore.videoFile()
     val hasWallpaper = wallpaperFile != null || videoWallpaperFile != null
+    // 1.56：已设了动态壁纸但全局透明还是关的（1.56 之前设的），进来就自动开一次，
+    // 不然视频在底下播着也被不透明页面盖住，看着像“不加载”。新设的走
+    // WallpaperStore.activateVideo() 那边自动开，这里只补老用户。
+    LaunchedEffect(videoWallpaperFile) {
+        if (videoWallpaperFile != null && !effectsConfig.globalTransparent) {
+            com.github.tvbox.osc.ui.theme.EffectsState.setGlobalTransparent(true)
+        }
+    }
     val wallpaperLoader = remember(context) {
         ImageLoader.Builder(context)
             .components {
@@ -353,7 +374,13 @@ private fun MainContent() {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
 
-    val navAxis = NavMetrics.axisFor(currentWindowWidthClass())
+    val railSide by NavMetrics.railSideFlow.collectAsStateWithLifecycle()
+    // 1.92：侧边栏位置可设左/右/下；选“下”时导航走底部栏（横轴），不再是侧边栏。
+    val navAxis = if (railSide == NavMetrics.RailSide.Bottom) {
+        NavAxis.Horizontal
+    } else {
+        NavMetrics.axisFor(currentWindowWidthClass())
+    }
     val railMode = navAxis == NavAxis.Vertical
     val surfaceNavVisible = !liquidGlassEnabled
     val navBarsPadding = WindowInsets.navigationBars.asPaddingValues()
@@ -371,7 +398,17 @@ private fun MainContent() {
     val navReserve = NavMetrics.reserveDp(liquidGlassEnabled, navAxis).dp
     val pageContentPadding: PaddingValues = when {
         railMode -> PaddingValues(
-            start = navReserve + navBarsPadding.calculateStartPadding(layoutDirection),
+            // 1.92：侧边栏在右边时，内容区让右边；左边时让左边。
+            start = if (railSide == NavMetrics.RailSide.Right) {
+                0.dp
+            } else {
+                navReserve + navBarsPadding.calculateStartPadding(layoutDirection)
+            },
+            end = if (railSide == NavMetrics.RailSide.Right) {
+                navReserve + navBarsPadding.calculateEndPadding(layoutDirection)
+            } else {
+                0.dp
+            },
             bottom = navBarsPadding.calculateBottomPadding(),
         )
 
@@ -381,40 +418,10 @@ private fun MainContent() {
 
         else -> PaddingValues(0.dp)
     }
-    // Reading shelf is a reading-side page: while it is the visible
-    // home page the status bar stays hidden (reader rule). The flag is
-    // published for MainActivity.keepStatusBarHidden() so the host's
-    // own resume/focus re-assertions honour it too; the SideEffect
-    // applies transitions (tab swipe, mode enter/exit) immediately.
-    val readingActiveUrl by
-        com.github.tvbox.osc.reading.ReadingStore.activeUrl.collectAsState()
-    val shelfWantsStatusBarHidden = readingActiveUrl.isNotEmpty() &&
-        pagerState.targetPage == AppTab.HOME.ordinal
-    val hostActivity = remember(context) { context.findActivityOrNull() }
-    SideEffect {
-        ReadingShelfStatusBar.wantsHidden = shelfWantsStatusBarHidden
-        val window = hostActivity?.window ?: return@SideEffect
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (shelfWantsStatusBarHidden) {
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.statusBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.statusBars())
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose {
-            ReadingShelfStatusBar.wantsHidden = false
-            hostActivity?.window?.let { window ->
-                WindowCompat.getInsetsController(window, window.decorView)
-                    .show(WindowInsetsCompat.Type.statusBars())
-            }
-        }
-    }
     val tabLabels = AppTab.entries.map { stringResource(it.labelRes) }
     // 3.07 第二阶段 C-edit：底部导航重排——显示顺序按存的键排（没存过 =
-    // 原顺序）；pager 页序不动，点按仍按原始下标选页，选中态也按原始下标。
+    // 原顺序）；1.85：点按把 AppTab 下标换算回 pager 页（pagerTabs，不含阅读），
+    // 选中态同样按 pager 页换算；阅读点按直进 Legado，不选页。
     val navOrder = ControlThemeStore.getHomeNavOrder()
     val orderedNavIndices: List<Int> = remember(navOrder) {
         val byKey = AppTab.entries.mapIndexed { index, tab -> navKey(tab) to index }.toMap()
@@ -449,12 +456,12 @@ private fun MainContent() {
                             // 3.23：底栏整条描边加框——跟胶囊同一条描边颜色（capsuleGroupBorderColor，
                             // 跟主题/金边/银边/自定义四档），上沿两角圆 16dp，底边贴屏沿不圆。
                             // 3.24：底栏再高 2dp（用户 2026-11-16 定）——ShortNavigationBar 默认 80dp，
-                            // 加到 82dp。
+                            // 加到 82dp；2.02：底栏改 72dp（用户 2026-12-02 定，82 有点大）。
                             // 3.26：描边太扎眼（用户 2026-11-16 截图反馈「很突兀」）——只底栏这一处
                             // alpha 降到 0.3，变一条很淡的线；形状/圆角/高度/按钮下移 2dp 都不动。
                             // 3.27：最下面一层描边去掉（用户 2026-11-16 定）——drawBehind 手画上沿 +
                             // 两侧竖边，不画底边；描边仍是 0.3 alpha，形状/高度/按钮下移 2dp 不动。
-                            modifier = Modifier.height(82.dp).drawBehind {
+                            modifier = Modifier.height(72.dp).drawBehind {
                                 val stroke = 1.dp.toPx()
                                 val half = stroke / 2f
                                 val r = 16.dp.toPx()
@@ -483,7 +490,7 @@ private fun MainContent() {
                                 if (!navLiveHidden && index == NavMetrics.actionSlotFor(AppTab.entries.size)) {
                                     ShortNavigationBarItem(
                                         // 3.25：导航项整体往下 2dp（首页选中图标不再贴着上沿），
-                                        // 底栏高度保持 82dp 不动；所有项一起挪，不错位。
+                                        // 底栏高度保持 72dp 不动；所有项一起挪，不错位。
                                         modifier = Modifier.offset(y = 2.dp),
                                         selected = false,
                                         onClick = openLive,
@@ -496,13 +503,19 @@ private fun MainContent() {
                                         label = null,
                                     )
                                 }
-                                val selected = pagerState.targetPage == index
+                                // 1.85：阅读不占 pager 页，选中态不落在它身上；点按直进 Legado。
+                                val selected = tab != AppTab.NOVEL &&
+                                    pagerState.targetPage == pagerTabs.indexOf(tab)
                                 ShortNavigationBarItem(
                                     // 3.25：导航项整体往下 2dp（首页选中图标不再贴着上沿），
-                                    // 底栏高度保持 82dp 不动；所有项一起挪，不错位。
+                                    // 底栏高度保持 72dp 不动；所有项一起挪，不错位。
                                     modifier = Modifier.offset(y = 2.dp),
                                     selected = selected,
-                                    onClick = { if (tab == AppTab.WEB) openWebTab() else selectTab(index) },
+                                    onClick = {
+                                        if (tab == AppTab.WEB) openWebTab()
+                                        else if (tab == AppTab.NOVEL) openNovel()
+                                        else selectTab(pagerTabs.indexOf(tab))
+                                    },
                                     icon = {
                                         Icon(
                                             painterResource(tab.icon),
@@ -612,28 +625,24 @@ private fun MainContent() {
                             }
                         )
                         CompositionLocalProvider(LocalLifecycleOwner provides pageLifecycleOwner) {
-                            when (AppTab.entries[page]) {
+                            when (pagerTabs[page]) {
                                 AppTab.HOME -> {
-                                    val readingActive by
-                                        com.github.tvbox.osc.reading.ReadingStore.activeUrl
-                                            .collectAsState()
                                     val musicActive by
                                         com.github.tvbox.osc.music.MusicStore.activeSourceId
                                             .collectAsState()
                                     if (musicActive.isNotEmpty()) {
                                         MusicHomePage(pageContentPadding)
-                                    } else if (readingActive.isNotEmpty()) {
-                                        ReadingHomePage(pageContentPadding)
                                     } else {
                                         HomePage(homeViewModel, pageContentPadding)
                                     }
                                 }
+                                AppTab.NOVEL -> Unit // 1.85：阅读不占 pager 页，永远走不到这。
                                 AppTab.RECORDS -> RecordsPage(contentPadding = pageContentPadding)
                                 AppTab.WEB -> WebTabRedirect(
                                     // 修复：只有真正停在网页页才打开浏览器。之前只看 currentPage，
                                     // 从首页滑到“我的”时会经过网页页，currentPage 短暂变成 WEB 就误触发。
                                     // 加 targetPage 条件：滑过时目标页不是 WEB，不触发。
-                                    isCurrent = pagerState.currentPage == AppTab.WEB.ordinal && pagerState.targetPage == AppTab.WEB.ordinal,
+                                    isCurrent = pagerState.currentPage == pagerTabs.indexOf(AppTab.WEB) && pagerState.targetPage == pagerTabs.indexOf(AppTab.WEB),
                                     onOpen = openWebTab,
                                     onBack = { selectTab(lastNonWebTab) },
                                 )
@@ -704,10 +713,15 @@ private fun MainContent() {
                         axis = navAxis,
                         // 3.07 第二阶段 C-edit：悬浮导航同样按重排显示——选中态是
                         // 显示位，点按把显示位换算回原始下标再选页。
-                        selectedTabIndex = { orderedNavIndices.indexOf(pagerState.targetPage) },
+                        // 1.85：选中态是显示位——pager 页换算回 AppTab 下标再换算回显示位；
+                        // 点按把显示位换算回原始下标：阅读直进 Legado，不选页。
+                        selectedTabIndex = { orderedNavIndices.indexOf(pagerTabs[pagerState.targetPage].ordinal) },
                         onTabSelected = { displayed ->
                             val index = orderedNavIndices[displayed]
-                            if (AppTab.entries[index] == AppTab.WEB) openWebTab() else selectTab(index)
+                            val tab = AppTab.entries[index]
+                            if (tab == AppTab.WEB) openWebTab()
+                            else if (tab == AppTab.NOVEL) openNovel()
+                            else selectTab(pagerTabs.indexOf(tab))
                         },
                         tabs = orderedGlassTabs,
                         config = liquidGlassConfig,
@@ -720,7 +734,14 @@ private fun MainContent() {
             if (surfaceNavVisible && railMode) {
                 NavigationRail(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
+                        // 1.92：侧边栏在右边时靠右贴边，左边时靠左贴边。
+                        .align(
+                            if (railSide == NavMetrics.RailSide.Right) {
+                                Alignment.CenterEnd
+                            } else {
+                                Alignment.CenterStart
+                            }
+                        )
                         .fillMaxHeight()
                         .windowInsetsPadding(WindowInsets.systemBars),
                     containerColor = if (hasWallpaper && effectsConfig.globalTransparent) {
@@ -732,33 +753,48 @@ private fun MainContent() {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                 ) {
-                    // 3.07 第二阶段 C-edit：侧边导航同样按重排显示（原始下标选页不变）。
-                    orderedNavIndices.forEach { index ->
-                        val tab = AppTab.entries[index]
-                        if (!navLiveHidden && index == NavMetrics.actionSlotFor(AppTab.entries.size)) {
+                    // 1.92：侧边栏自适应+滑动——项目平时居中排布，矮屏放不下就上下滑，再多也不怕切掉。
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        // 3.07 第二阶段 C-edit：侧边导航同样按重排显示（原始下标选页不变）。
+                        orderedNavIndices.forEach { index ->
+                            val tab = AppTab.entries[index]
+                            if (!navLiveHidden && index == NavMetrics.actionSlotFor(AppTab.entries.size)) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = openLive,
+                                    icon = {
+                                        Icon(
+                                            painterResource(liveActionItem.iconRes),
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    label = { Text(liveActionItem.label) },
+                                )
+                            }
                             NavigationRailItem(
-                                selected = false,
-                                onClick = openLive,
+                                // 1.85：阅读不占 pager 页，选中态不落在它身上；点按直进 Legado。
+                                selected = tab != AppTab.NOVEL &&
+                                    pagerState.currentPage == pagerTabs.indexOf(tab),
+                                onClick = {
+                                    if (tab == AppTab.WEB) openWebTab()
+                                    else if (tab == AppTab.NOVEL) openNovel()
+                                    else selectTab(pagerTabs.indexOf(tab))
+                                },
                                 icon = {
                                     Icon(
-                                        painterResource(liveActionItem.iconRes),
-                                        contentDescription = null,
+                                        painterResource(tab.icon),
+                                        contentDescription = stringResource(tab.labelRes),
                                     )
                                 },
-                                label = { Text(liveActionItem.label) },
+                                label = { Text(stringResource(tab.labelRes)) },
                             )
                         }
-                        NavigationRailItem(
-                            selected = pagerState.currentPage == index,
-                            onClick = { if (tab == AppTab.WEB) openWebTab() else selectTab(index) },
-                            icon = {
-                                Icon(
-                                    painterResource(tab.icon),
-                                    contentDescription = stringResource(tab.labelRes),
-                                )
-                            },
-                            label = { Text(stringResource(tab.labelRes)) },
-                        )
                     }
                 }
             }

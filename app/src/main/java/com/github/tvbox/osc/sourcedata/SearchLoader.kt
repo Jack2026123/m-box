@@ -7,6 +7,7 @@ import com.github.tvbox.osc.bean.AbsXml
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.net.SearchSettings
 import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import com.github.tvbox.osc.util.SpiderReaper
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
@@ -38,9 +39,11 @@ class SearchLoader(
     private suspend fun getSearch(sourceKey: String?, wd: String?, searchToken: String?, result: SourceChannel<AbsXml?>, page: Int) {
         val sourceBean = ApiConfig.get().getSource(sourceKey)
         if (sourceBean == null) {
+            DiagLog.log("search: source missing key=$sourceKey wd=$wd")
             resultParser.postEmptySearchResult(result, sourceKey, searchToken)
             return
         }
+        DiagLog.log("search: wd=$wd source=${sourceBean.key} type=${sourceBean.type} page=$page")
         val type = sourceBean.type
         if (type == 3) {
             searchFromSpider(sourceBean, wd, result, searchToken, page)

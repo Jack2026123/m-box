@@ -43,6 +43,12 @@ dependencyResolutionManagement {
         maven("https://maven.aliyun.com/repository/public")
         maven("https://maven.aliyun.com/repository/releases")
     }
+    // 1.81：开源阅读（legado）自带一套依赖版本，与主工程 libs 冲突，单独注册为 legadoLibs
+    versionCatalogs {
+        create("legadoLibs") {
+            from(files("gradle/legado-libs.versions.toml"))
+        }
+    }
 }
 
 rootProject.name = "AVBox"
@@ -50,3 +56,7 @@ include(":app")
 include(":quickjs")
 include(":pyramid")
 include(":libs:backdrop")
+// 1.81：开源阅读 legado 源码模块（application 已改为 library，编入同一个 APK）
+include(":legado:app")
+include(":legado:modules:book")
+include(":legado:modules:rhino")

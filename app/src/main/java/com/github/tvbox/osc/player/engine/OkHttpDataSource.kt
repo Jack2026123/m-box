@@ -98,15 +98,42 @@ class OkHttpDataSource private constructor(
         bytesToRead = 0
         transferInitializing(dataSpec)
 
-        val request = makeRequest(dataSpec)
-        val response: Response
-        val responseBody: okhttp3.ResponseBody
+        // 1.71：入口日志——确认 open 到底进没进、用的什么头。
+        // 1.70 的 retry 没在日志里出现，必须先确认 open 被调用了。
+        val entryRequest = makeRequest(dataSpec)
+        com.github.tvbox.osc.util.DiagLog.log("player: open url=${dataSpec.uri} ua=${entryRequest.header("User-Agent")} referer=${entryRequest.header("Referer")} acceptLang=${entryRequest.header("Accept-Language")}")
+
+        // 1.70：兜底重试。主请求失败（4xx）且带 Referer 时，去掉 Referer
+        // 再试一次——CDN 防盗链可能不认这个 Referer 值，去掉反而能过。
+        // 只重试一次；重试也失败就抛原始错误。日志记清楚是哪一次。
+        var request = entryRequest
+        var response = executeRequest(dataSpec, request)
+        if (!response.isSuccessful && response.code in 400..499 && request.header("Referer") != null) {
+            com.github.tvbox.osc.util.DiagLog.log("player: http fail code=${response.code}, retry without Referer url=${dataSpec.uri}")
+            closeConnectionQuietly()
+            val retryRequest = request.newBuilder().removeHeader("Referer").build()
+            val retryResponse = executeRequest(dataSpec, retryRequest)
+            if (retryResponse.isSuccessful) {
+                com.github.tvbox.osc.util.DiagLog.log("player: retry without Referer ok code=${retryResponse.code} url=${dataSpec.uri}")
+                request = retryRequest
+                response = retryResponse
+            } else {
+                com.github.tvbox.osc.util.DiagLog.log("player: retry without Referer still fail code=${retryResponse.code} url=${dataSpec.uri}")
+                closeConnectionQuietly()
+                response = retryResponse
+                request = retryRequest
+            }
+        }
+        return handleResponse(dataSpec, request, response)
+    }
+
+    private fun executeRequest(dataSpec: DataSpec, request: Request): Response {
         val call = callFactory.newCall(request)
-        try {
-            response = executeCall(call)
+        return try {
+            val response = executeCall(call)
             this.response = response
-            responseBody = response.body
-            responseByteStream = responseBody.byteStream()
+            responseByteStream = response.body.byteStream()
+            response
         } catch (e: IOException) {
             throw HttpDataSource.HttpDataSourceException.createForIOException(
                 e,
@@ -114,9 +141,15 @@ class OkHttpDataSource private constructor(
                 HttpDataSource.HttpDataSourceException.TYPE_OPEN,
             )
         }
+    }
 
+    private fun handleResponse(dataSpec: DataSpec, request: Request, response: Response): Long {
+        val responseBody = response.body
         val responseCode = response.code
         if (!response.isSuccessful) {
+            // 1.69：把真实状态码和请求记下来——之前只报笼统的 Bad HTTP Status，
+            // 不知道是 403（Referer/防盗链）还是 416（Range）还是别的。
+            com.github.tvbox.osc.util.DiagLog.log("player: http fail code=$responseCode msg=${response.message} url=${dataSpec.uri} referer=${request.header("Referer")}")
             if (responseCode == 416) {
                 val documentSize = HttpUtil.getDocumentSize(response.headers["Content-Range"])
                 if (dataSpec.position == documentSize) {

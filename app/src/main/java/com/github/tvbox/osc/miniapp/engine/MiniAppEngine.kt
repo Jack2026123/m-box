@@ -2,6 +2,8 @@ package com.github.tvbox.osc.miniapp.engine
 
 import android.content.Context
 import android.util.Log
+import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import org.json.JSONObject
 import org.jsoup.Jsoup
 
@@ -91,7 +93,9 @@ class MiniAppEngine(private val appContext: Context) {
         }
         return try {
             val items = findListHome(rule, result.body, fetchUrl)
-            PageResult.ListPage(items, rule, "")
+            // 1.59：HTTP 分支也要调 applyHomePostProcess（之前只有 js: 分支调），
+            // 否则走 HTTP 的首页不过滤，规则自带的搜索卡会留下来造成两个搜索。
+            PageResult.ListPage(applyHomePostProcess(items, rule), rule, "")
         } catch (e: Throwable) {
             PageResult.Error("解析失败：" + e.toString())
         }
@@ -164,7 +168,19 @@ class MiniAppEngine(private val appContext: Context) {
     private fun canAdd(title: String): Boolean = true
 
     private fun applyHomePostProcess(items: List<MiniAppListItem>, rule: MiniAppRule): List<MiniAppListItem> {
-        return items.map { item ->
+        // 1.54：去掉规则自带的“🔍搜索”入口卡——顶部已有搜索框，留着就是两个搜索。
+        // 搜索卡的 url 就是规则的 searchUrl（hiker://empty?kw=** 这类虚拟页），
+        // 和 [hk] 源 pickCards 排除 hiker://empty 的做法一致。
+        // 1.59：1234 的搜索项是运行时 renderHome 生成的，URL 不是 hiker://empty 开头，
+        // 所以再加一条——标题含“搜索”且 URL 不是真实 http 链接（空串、hiker://、js: 等虚拟形式），
+        // 或 type == "search"，也滤掉。真实影片项的 URL 是 http 链接，不会误伤。
+        return items.filter { item ->
+            if (item.url.startsWith("hiker://empty")) return@filter false
+            if (item.type == "search") return@filter false
+            val looksLikeSearch = item.title.contains("搜索")
+            val notRealUrl = !item.url.startsWith("http")
+            !(looksLikeSearch && notRealUrl)
+        }.map { item ->
             val copy = item.copy()
             if (rule.colType.isNotEmpty()) {
                 if (copy.pic == "*") copy.type = "text_1"
@@ -181,20 +197,24 @@ class MiniAppEngine(private val appContext: Context) {
         if (rule.searchUrl.isEmpty()) {
             return PageResult.Error("该规则没有搜索地址")
         }
+        // 1.51：searchFind 为空时兜底用 find_rule（魔影/海阔里很多规则只写 find_rule 就能搜，
+        // 否则 1234影视这类规则搜“爱情”会报“搜索解析规则不能为空”）。
+        val effectiveFind = rule.searchFind.ifEmpty { rule.findRule }
+        if (effectiveFind.isEmpty()) {
+            return PageResult.Error("搜索解析规则不能为空")
+        }
+        val searchRule = rule.copy().also { it.searchFind = effectiveFind }
         val movieRule = MiniMovieRule()
         movieRule.title = rule.title
         movieRule.displayName = rule.displayName
         movieRule.searchUrl = rule.searchUrl
-        movieRule.searchFind = rule.searchFind
+        movieRule.searchFind = searchRule.searchFind
         movieRule.params = rule.params
         movieRule.url = rule.url
         movieRule.baseUrl = MiniAppText.getBaseUrl(rule.url) ?: ""
         movieRule.chapterUrl = rule.url
         runPreRuleIfNeeded(rule)
-        if (rule.searchFind.isEmpty()) {
-            return PageResult.Error("搜索解析规则不能为空")
-        }
-        if (rule.searchFind.startsWith("js:")) {
+        if (searchRule.searchFind.startsWith("js:")) {
             val inject = HashMap<String, Any?>()
             inject["MY_PAGE"] = page
             inject["MY_KEYWORD"] = keyword
@@ -227,7 +247,7 @@ class MiniAppEngine(private val appContext: Context) {
             return PageResult.Error("网络请求失败：" + e.message)
         }
         return try {
-            val items = findListSearch(movieRule, rule, result.body, fetchUrl)
+            val items = findListSearch(movieRule, searchRule, result.body, fetchUrl)
             PageResult.ListPage(items, rule, "")
         } catch (e: Throwable) {
             PageResult.Error("findList：" + e.toString())
@@ -381,19 +401,56 @@ class MiniAppEngine(private val appContext: Context) {
         if (url.startsWith("hiker://")) {
             return classifyLazyReturn(url)
         }
-        return LazyResult.Play(url, headers)
+        return LazyResult.Play(url, withPlayReferer(url, headers))
     }
 
     // 先直连（用户 2026-10-25 17:30 定）：链接看着是直链直接播，
     // 不是直链（播放页、接口）走嗅探；非 http（magnet/thunder/
-    // ftp/ed2k/video://）WebView 载不了，仍直接播。嗅探失败时
+    // ftp/ed2k）WebView 载不了，仍直接播。嗅探失败时
     // Activity 侧按直链判据兜底直播（见 RunActivity）。
-    internal fun playOrSniff(url: String, headers: Map<String, String>): ItemAction {
-        val lower = url.lowercase()
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            return ItemAction.Play(url, headers)
+    // 1.66：video:// 是“待解析”标记不是真地址，必须先剥掉前缀再判。
+    // 不剥的话，video://https://... 既不是 http（命中下面非 http 直接播），
+    // 也不是直链，播放器拿到 video:// 开头的地址直接报 Failed Runtime Check
+    // 黑屏——1.65 日志证实：playOrSniff direct=false 后 75ms 就进了播放器，
+    // 嗅探一次都没跑。
+    // 1.69：从规则本身取 UA，不写死。AVBox 有全规则（MiniAppRule 里 ua 字段
+    // 和 pages 里的 JS 都在），魔影/海阔也是按规则来的。优先取规则 JS 里
+    // 的 X.UA（1234 就是 Pixel 7 的 Chrome 120，规则 _get 抓页用的
+    // 就是它）；没有再按顶层 ua 字段解析（魔影 g22.G() 同款：mobile/pc/
+    // 空 → 固定 UA，auto 也当空处理，因为 "auto" 本身不是个 UA）。
+    // 固定 UA 直接用 MiniAppUa（跟魔影 g22.G() 的值一模一样，别再各写一份）。
+    internal fun resolveRuleUa(rule: MiniAppRule): String {
+        val uaRe = Regex("""UA\s*:\s*['"]([^'"]+)['"]""")
+        for (page in rule.pageList) {
+            val m = uaRe.find(page.rule)
+            if (m != null && m.groupValues[1].isNotBlank()) return m.groupValues[1].trim()
         }
-        return if (isMiniAppDirectVideoUrl(url)) ItemAction.Play(url, headers) else ItemAction.SniffPlay(url, headers)
+        val top = rule.ua.trim()
+        return when {
+            top.equals("mobile", ignoreCase = true) -> MiniAppUa.MOBILE
+            top.equals("pc", ignoreCase = true) -> MiniAppUa.PC
+            top.isEmpty() || top.equals("auto", ignoreCase = true) -> MiniAppUa.MOBILE
+            top.startsWith("Mozilla/") -> top
+            else -> MiniAppUa.MOBILE
+        }
+    }
+
+    internal fun playOrSniff(url: String, headers: Map<String, String>, rule: MiniAppRule? = null): ItemAction {
+        val clean = url.removePrefix("video://")
+        val lower = clean.lowercase()
+        var withRef = withPlayReferer(clean, headers)
+        // 1.69：把规则的 UA 也带上。规则有全量信息，播放器和嗅探 WebView
+        // 都用规则的 UA（1234 是 Pixel 7），不再用手机自带的魅族 UA。
+        if (rule != null && withRef.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            withRef = withRef + ("User-Agent" to resolveRuleUa(rule))
+        }
+        // 1.65：记点集数后拿到的地址和走的分支——直链直接播，播放页走嗅探。
+        val direct = isMiniAppDirectVideoUrl(clean)
+        DiagLog.log("miniapp-play: playOrSniff url=$url direct=$direct")
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return ItemAction.Play(clean, withRef)
+        }
+        return if (direct) ItemAction.Play(clean, withRef) else ItemAction.SniffPlay(clean, withRef)
     }
 
     private fun splitPlayUrl(raw: String): LazyResult {
@@ -483,7 +540,7 @@ class MiniAppEngine(private val appContext: Context) {
         }
         if (url.contains("@lazyRule=")) {
             return when (val lazy = resolveLazy(rule, url)) {
-                is LazyResult.Play -> playOrSniff(lazy.url, lazy.headers)
+                is LazyResult.Play -> playOrSniff(lazy.url, lazy.headers, rule)
                 is LazyResult.Error -> ItemAction.Nothing(lazy.message)
                 is LazyResult.Refresh -> ItemAction.Refresh
                 is LazyResult.Toast -> ItemAction.Toast(lazy.message)
@@ -508,7 +565,7 @@ class MiniAppEngine(private val appContext: Context) {
             url.startsWith("thunder") || url.startsWith("ftp") || url.startsWith("ed2k")
         ) {
             return when (val lazy = resolveLazy(rule, url)) {
-                is LazyResult.Play -> playOrSniff(lazy.url, lazy.headers)
+                is LazyResult.Play -> playOrSniff(lazy.url, lazy.headers, rule)
                 is LazyResult.Error -> ItemAction.Nothing(lazy.message)
                 is LazyResult.Refresh -> ItemAction.Refresh
                 is LazyResult.Toast -> ItemAction.Toast(lazy.message)
@@ -692,11 +749,35 @@ class MiniAppEngine(private val appContext: Context) {
 // 嗅探失败时的直链兜底判据（嗅探器同款直链集＋常见容器）：
     // 原地址是直链媒体时嗅探失败仍可直接播，播放页则不行。
     internal fun isMiniAppDirectVideoUrl(url: String): Boolean {
+        // 1.63：广告域名不算直链（交给嗅探，嗅探也会跳过广告地址）。
+        if (MiniAppWebSniffer.isAdUrl(url)) return false
+        // 1.61：视频 CDN 的地址也是直链（无后缀但 Content-Type 是 video，如抖音 CDN）。
+        if (MiniAppWebSniffer.isVideoCdnUrl(url)) return true
         val lower = url.lowercase()
-        return lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".flv") ||
-            lower.contains(".mkv") || lower.contains(".mov") || lower.contains(".webm") ||
-            lower.contains(".m4v") || lower.contains(".avi") ||
+        // 1.60：只看路径部分（去掉 ? 查询和 # 片段），再判视频后缀。
+        // 之前是整串 contains，页面 URL 的 query 里带 .m3u8（如 ?src=x.m3u8）也会被误判成直链，
+        // 网页地址被送进播放器就是黑屏 00:00；魔影能播是因为它没这么误判。
+        val path = lower.substringBefore('?').substringBefore('#')
+        return path.contains(".m3u8") || path.contains(".mp4") || path.contains(".flv") ||
+            path.contains(".mkv") || path.contains(".mov") || path.contains(".webm") ||
+            path.contains(".m4v") || path.contains(".avi") || path.contains(".ts") ||
+            path.contains(".m4s") || path.contains(".wmv") || path.contains(".mpg") ||
+            path.contains(".mpeg") || path.contains(".3gp") || path.contains(".f4v") ||
+            path.contains(".ogv") ||
             lower.startsWith("magnet:") || lower.startsWith("thunder")
+    }
+
+    // 1.60：直链播放时若没有请求头，补一个 Referer（播放地址的 origin）。
+    // 不少站要 Referer 才给 m3u8，不给就 403，播放器黑屏 00:00；魔影/海阔播的时候是带 Referer 的。
+    internal fun withPlayReferer(url: String, headers: Map<String, String>): Map<String, String> {
+        if (headers.containsKey("Referer")) return headers
+        val origin = try {
+            val u = java.net.URI(url)
+            if (u.scheme != null && u.host != null) u.scheme + "://" + u.host + "/" else null
+        } catch (_: Throwable) {
+            null
+        } ?: return headers
+        return headers + ("Referer" to origin)
     }
 
     // 海阔规则页链接：hiker://<path>#旗标#...#@rule=<规则>，旗标如 immersiveTheme/gameTheme/autoCache，

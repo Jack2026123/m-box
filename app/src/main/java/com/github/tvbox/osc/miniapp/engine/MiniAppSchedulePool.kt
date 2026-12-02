@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
  * - 分桶键用规则 title (小程序会话), 不用 Activity.hashCode: AVBox 的小程序页
  *   是单个 MiniAppRunActivity 内压栈, 内页不是 Activity, 按会话分桶是最接近的
  *   等价物; 会话结束 (ViewModel.onCleared) 时整池 destroy.
- * - 触发同样走宿主 evalJs (一次一 QuickJS 上下文 + prelude + 插件): 任务串本身是
+ * - 触发同样走宿主 evalJs (一次一 Rhino 上下文 + prelude + 插件): 任务串本身是
  *   自包含的序列化函数+参数, 不需要保活上下文, 与海阔 Rhino 一次一 Context 同构.
  * - 任务里的 setHomeResult 只写进当次 eval 的 Execution, 不推 UI (AVBox 引擎
  *   本来就是按次返回结果, 没有海阔那种常驻页面 item 状态); 任务的 vars/fetch/log

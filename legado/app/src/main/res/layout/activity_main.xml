@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  r602：底部导航改成浮动的磨砂玻璃胶囊，所以根布局从 LinearLayout 换成 FrameLayout：
+  ViewPager 铺满整屏，导航栏叠在上面，内容才能从玻璃条后面滑过去（不然玻璃没有"背后"可模糊）。
+  各页列表的底部内边距由 MainActivity 统一补，避免最后一行被压住。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <androidx.viewpager.widget.ViewPager
+        android:id="@+id/view_pager_main"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        tools:ignore="SpeakableTextPresentCheck" />
+
+    <io.legado.app.lib.theme.view.ThemeBottomNavigationVIew
+        android:id="@+id/bottom_navigation_view"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="6dp"
+        android:layout_marginEnd="6dp"
+        android:layout_marginBottom="4dp"
+        android:background="@android:color/transparent"
+        android:minHeight="64dp"
+        android:padding="6dp"
+        app:labelVisibilityMode="unlabeled"
+        app:menu="@menu/main_bnv" />
+
+</FrameLayout>

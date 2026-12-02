@@ -6,6 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 object MiniAppImporter {
@@ -14,6 +15,8 @@ object MiniAppImporter {
 
     sealed interface Result {
         data class Ok(val item: MiniAppItem) : Result
+        // 1.76：批量导入——一次导多个规则。
+        data class Multi(val items: List<MiniAppItem>) : Result
         data class Err(val kind: Kind) : Result
     }
 
@@ -77,7 +80,56 @@ object MiniAppImporter {
                         parseRuleJson(trimmed, trimmed)
                     }
                 }
+                // 1.76：批量导入——JSON 数组一次导全部。
+                trimmed.startsWith("[") -> parseShareText(trimmed, trimmed)
+                // 1.78：批量导入——多行云口令（每行一个 云N+名字）一次全取。
+                // 之前只取第一行，这份 46 条的清单只会导“河豚”一个。
+                // 每行按前缀分发到对应云通道取回，再逐个解析，成功几个导几个。
                 trimmed.contains("￥") -> parseShareText(trimmed, trimmed)
+                trimmed.lines().map { line ->
+                    var c = line.trim()
+                    for (marker in listOf("小程序：", "插件：")) {
+                        if (c.contains(marker)) c = c.substringBefore(marker).trim()
+                    }
+                    c
+                }.filter { c ->
+                    c.startsWith("云1oooole") || c.startsWith("云2oooole") ||
+                        c.startsWith("云5oooole") || c.startsWith("云6oooole") ||
+                        c.startsWith("云7oooole") || c.startsWith("云9oooole") ||
+                        c.startsWith("云10oooole") || c.startsWith("http://") || c.startsWith("https://")
+                }.let { codes -> codes.size >= 2 } -> {
+                    val items = ArrayList<MiniAppItem>()
+                    var lastErr: Kind? = null
+                    for (code in trimmed.lines().map { line ->
+                        var c = line.trim()
+                        for (marker in listOf("小程序：", "插件：")) {
+                            if (c.contains(marker)) c = c.substringBefore(marker).trim()
+                        }
+                        c
+                    }.filter { c ->
+                        c.startsWith("云1oooole") || c.startsWith("云2oooole") ||
+                            c.startsWith("云5oooole") || c.startsWith("云6oooole") ||
+                            c.startsWith("云7oooole") || c.startsWith("云9oooole") ||
+                            c.startsWith("云10oooole") || c.startsWith("http://") || c.startsWith("https://")
+                    }) {
+                        val r = when {
+                            code.startsWith("云1oooole") -> fetchPastebin(code)
+                            code.startsWith("云2oooole") -> fetchTextdb(code)
+                            code.startsWith("云5oooole") -> fetchCmd(code.removePrefix("云5oooole").trim().trimStart('/').trim(), code)
+                            code.startsWith("云6oooole") -> fetchBailan(code)
+                            code.startsWith("云7oooole") -> fetchNoteMs(code)
+                            code.startsWith("云9oooole") -> fetchTxtpad(code)
+                            code.startsWith("云10oooole") -> fetchHastebin(code)
+                            else -> fetchUrl(code)
+                        }
+                        when (r) {
+                            is Result.Ok -> items.add(r.item)
+                            is Result.Multi -> items.addAll(r.items)
+                            is Result.Err -> lastErr = r.kind
+                        }
+                    }
+                    if (items.isNotEmpty()) Result.Multi(items) else Result.Err(lastErr ?: Kind.PARSE)
+                }
                 else -> {
                     var code = trimmed.lineSequence().firstOrNull().orEmpty().trim()
                     // Cloud-code suffixes ("小程序：…" / "插件：…" second line
@@ -86,8 +138,13 @@ object MiniAppImporter {
                         if (code.contains(marker)) code = code.substringBefore(marker).trim()
                     }
                     when {
+                        code.startsWith("云1oooole") -> fetchPastebin(code)
+                        code.startsWith("云2oooole") -> fetchTextdb(code)
                         code.startsWith("云5oooole") -> fetchCmd(code.removePrefix("云5oooole").trim().trimStart('/').trim(), code)
                         code.startsWith("云6oooole") -> fetchBailan(code)
+                        code.startsWith("云7oooole") -> fetchNoteMs(code)
+                        code.startsWith("云9oooole") -> fetchTxtpad(code)
+                        code.startsWith("云10oooole") -> fetchHastebin(code)
                         code.startsWith("http://") || code.startsWith("https://") -> fetchUrl(code)
                         else -> Result.Err(Kind.PARSE)
                     }
@@ -97,6 +154,150 @@ object MiniAppImporter {
             Result.Err(Kind.NETWORK)
         } catch (e: Exception) {
             Result.Err(Kind.PARSE)
+        }
+    }
+
+    // 1.50：云2 · textdb（魔影 i22.java 同款）。口令形如 云2oooole/apidb/<key>，
+    // 取 key 后 GET https://textdb.online/<key>；响应体是 URL-safe base64
+    //（- 代 +、_ 代 /）的分享文本（海阔视界规则分享…￥home_rule_v2￥base64://@标题@<内层>），
+    // 解开后走正常分享文本解析。兼容不带 /apidb/ 的直接 key 写法。
+    // 1.50：云口令通道全部接上（魔影 i22.java 同款取法，之前 AVBox 只认云5/云6）。
+    // 云1 pastebin → https://pastebin.com/raw/<id>
+    // 云2 textdb → https://textdb.online/<key>（body 是 URL-safe base64 的分享文本）
+    // 云5 cmd.im → https://cmd.im/<id>（test_box 提取，已有）
+    // 云6 pasteme → https://pasteme.tyrantg.com/api/getContent/<id>（已有）
+    // 云7 note.ms → https://note.ms/<id>（<textarea> 提取）
+    // 云9 txtpad → https://txtpad.cn/<id>
+    // 云10 hastebin → https://hastebin.com/raw/<key>（hassdtebin.com 备用）
+    // 云端内容可能是裸 JSON、￥分享文本或 base64://@标题@<内层>，先由
+    // unwrapCloudContent 还原成可解析的文本，再走正常分享文本解析。
+    private fun unwrapCloudContent(body: String): String {
+        val t = body.trim()
+        if (t.isEmpty()) return t
+        if (isWrappedJsonCandidate(t)) return t
+        if (t.contains("￥")) return t
+        val idx = t.indexOf("base64://")
+        if (idx >= 0) {
+            val parts = t.substring(idx + 9).split("@")
+            if (parts.size >= 3) {
+                val b64 = parts[2].replace('-', '+').replace('_', '/')
+                    .replace("\n", "").replace("\r", "").trim()
+                if (b64.isNotEmpty()) {
+                    try {
+                        val decoded = Base64.decode(b64, Base64.NO_WRAP).toString(Charsets.UTF_8)
+                        if (decoded.contains("{") && decoded.contains("}")) return decoded
+                    } catch (e: Exception) {
+                    }
+                }
+            }
+        }
+        return t
+    }
+
+    private fun fetchSimple(url: String, source: String, referer: String? = null): Result {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("User-Agent", UA)
+            if (referer != null) setRequestProperty("Referer", referer)
+        }
+        return try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return Result.Err(Kind.NETWORK)
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            if (body.isBlank()) return Result.Err(Kind.EXPIRED)
+            val text = unwrapCloudContent(body)
+            if (text.isBlank()) Result.Err(Kind.EXPIRED) else parseShareText(text, source)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchPastebin(code: String): Result {
+        var path = code.removePrefix("云1oooole").trim().trimStart('/').trim()
+        if (path.startsWith("raw/")) path = path.removePrefix("raw/")
+        val id = path.split(Regex("[\\s/]")).firstOrNull().orEmpty().trim()
+        if (id.isEmpty()) return Result.Err(Kind.PARSE)
+        return fetchSimple("https://pastebin.com/raw/$id", code)
+    }
+
+    private fun fetchNoteMs(code: String): Result {
+        val id = code.removePrefix("云7oooole").trim().trimStart('/').trim()
+            .split(Regex("[\\s/]")).firstOrNull().orEmpty().trim()
+        if (id.isEmpty()) return Result.Err(Kind.PARSE)
+        val url = "https://note.ms/$id"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("User-Agent", UA)
+        }
+        return try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return Result.Err(Kind.NETWORK)
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            if (body.isBlank()) return Result.Err(Kind.EXPIRED)
+            // note.ms 页面把内容放在 <textarea> 里，先抽出来；抽不到就按全文解析。
+            val extracted = extractTextarea(body) ?: body
+            val text = unwrapCloudContent(extracted)
+            if (text.isBlank()) Result.Err(Kind.EXPIRED) else parseShareText(text, code)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun extractTextarea(html: String): String? {
+        val regex = Regex(
+            "<textarea[^>]*>(.*?)</textarea>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val raw = regex.find(html)?.groupValues?.getOrNull(1) ?: return null
+        val text = unescapeHtml(raw).trim()
+        return if (text.isEmpty()) null else text
+    }
+
+    private fun fetchTxtpad(code: String): Result {
+        val id = code.removePrefix("云9oooole").trim().trimStart('/').trim()
+            .split(Regex("[\\s/]")).firstOrNull().orEmpty().trim()
+        if (id.isEmpty()) return Result.Err(Kind.PARSE)
+        return fetchSimple("https://txtpad.cn/$id", code, referer = "https://txtpad.cn/")
+    }
+
+    private fun fetchHastebin(code: String): Result {
+        val path = code.removePrefix("云10oooole").trim().trimStart('/').trim()
+        val key = path.split("/").lastOrNull()?.split(Regex("\\s"))?.firstOrNull().orEmpty().trim()
+        if (key.isEmpty()) return Result.Err(Kind.PARSE)
+        // 魔影先试 hassdtebin.com 再试 hastebin.com。
+        val r1 = fetchSimple("https://hassdtebin.com/raw/$key", code)
+        if (r1 is Result.Ok) return r1
+        return fetchSimple("https://hastebin.com/raw/$key", code)
+    }
+
+    private fun fetchTextdb(code: String): Result {
+        var path = code.removePrefix("云2oooole").trim().trimStart('/').trim()
+        if (path.startsWith("apidb/")) path = path.removePrefix("apidb/")
+        val key = path.split(Regex("[\\s/]")).firstOrNull().orEmpty().trim()
+        if (key.isEmpty()) return Result.Err(Kind.PARSE)
+        val conn = (URL("https://textdb.online/$key").openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("User-Agent", UA)
+        }
+        return try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return Result.Err(Kind.NETWORK)
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText().trim()
+            if (body.isBlank()) return Result.Err(Kind.EXPIRED)
+            val normalized = body.replace('-', '+').replace('_', '/')
+                .replace("\n", "").replace("\r", "").trim()
+            val share = try {
+                Base64.decode(normalized, Base64.NO_WRAP).toString(Charsets.UTF_8)
+            } catch (e: Exception) {
+                // 容错：内容本身已是明文分享文本时直接解析。
+                body
+            }
+            if (share.isBlank()) Result.Err(Kind.EXPIRED) else parseShareText(share, code)
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -178,8 +379,23 @@ object MiniAppImporter {
     // Top-level entry for fetched / pasted share text. ￥ segmentation
     // comes first; a bare @@ payload with no ￥ is no longer accepted
     // at this level (@@ only lives inside home_sub/page_detail content).
+    // 1.76：批量导入——JSON 数组或多段分享文本一次导全部（魔影同款，一个不漏）。
     internal fun parseShareText(text: String, source: String): Result {
         val t = normalize(text)
+        if (t.startsWith("[")) {
+            val items = parseRuleJsonArray(t, source)
+            if (items.isNotEmpty()) return Result.Multi(items)
+            return Result.Err(Kind.PARSE)
+        }
+        if (t.contains("海阔视界规则分享")) {
+            val items = parseMultiSegments(t, source)
+            if (items.isNotEmpty()) return Result.Multi(items)
+            // 只有一段时落到单条逻辑。
+        }
+        return parseOneShareText(t, source)
+    }
+
+    private fun parseOneShareText(t: String, source: String): Result {
         if (isWrappedJsonCandidate(t)) {
             return parseSlogan(
                 "海阔视界规则分享，当前分享的是：小程序￥home_rule￥$t",
@@ -191,6 +407,40 @@ object MiniAppImporter {
         // bare rule JSON still imports.
         if (t.startsWith("{")) return parseRuleJson(t, source)
         return Result.Err(Kind.PARSE)
+    }
+
+    // JSON 数组：每个元素是一个规则对象，逐个解析，成功的都收下。
+    private fun parseRuleJsonArray(json: String, source: String): List<MiniAppItem> {
+        val items = ArrayList<MiniAppItem>()
+        try {
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                when (val r = parseRuleJson(obj.toString(), source)) {
+                    is Result.Ok -> items.add(r.item)
+                    else -> {}
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return items
+    }
+
+    // 多段分享文本：每段都以“海阔视界规则分享”开头，按它切分逐段解析。
+    private fun parseMultiSegments(t: String, source: String): List<MiniAppItem> {
+        val items = ArrayList<MiniAppItem>()
+        val marker = "海阔视界规则分享"
+        val segments = t.split(marker)
+        if (segments.size < 3) return items
+        for (i in 1 until segments.size) {
+            val seg = (marker + segments[i]).trim()
+            if (seg.isEmpty()) continue
+            when (val r = parseOneShareText(seg, source)) {
+                is Result.Ok -> items.add(r.item)
+                else -> {}
+            }
+        }
+        return items
     }
 
     private fun parseSlogan(text: String, source: String): Result {

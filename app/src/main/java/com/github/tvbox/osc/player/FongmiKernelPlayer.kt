@@ -30,6 +30,7 @@ import com.github.tvbox.osc.player.engine.AudioCodecChoice
 import com.github.tvbox.osc.player.engine.NetworkSpeed
 import com.github.tvbox.osc.player.state.PlayState
 import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import com.github.tvbox.osc.util.FloatLog
 import com.github.tvbox.osc.util.TrackMemory
 import java.util.Locale
@@ -169,7 +170,7 @@ class FongmiKernelPlayer(
 
         override fun onError(msg: String) {
             if (!alive()) return
-            LOG.i("echo-manager callback onError: $msg")
+            LOG.i("echo-manager callback onError: $msg url=${cachedSpec?.url}")
             FloatLog.append("app", null, "manager callback onError: $msg")
             setState(PlayState.ERROR)
             mPlayerEventListener?.onError()

@@ -136,6 +136,8 @@ fun MiniAppConfigPanel(
     val reorderEnabled = query.isBlank() && selectedCategory == null
 
     fun openItem(item: MiniAppItem) {
+        // 1.53：恢复 1.50 的直接进小程序页（MiniAppRunActivity），不再切首页源。
+        // [hk] 源仍保留在换源里（1.51 的 HkSpider 不动），点小程序直接在自己的页面加载首页。
         val intent = Intent(
             context,
             com.github.tvbox.osc.miniapp.engine.MiniAppRunActivity::class.java,
@@ -163,6 +165,20 @@ fun MiniAppConfigPanel(
                     Toast.makeText(
                         context,
                         context.getString(R.string.miniapp_imported, result.item.name),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    importText = ""
+                    importCategory = ""
+                    onImportDialogChange(false)
+                }
+                // 1.76：批量导入——一次导多个，全部收下。
+                is MiniAppImporter.Result.Multi -> {
+                    for (item in result.items) {
+                        MiniAppStore.add(item.copy(category = importCategory.trim()))
+                    }
+                    Toast.makeText(
+                        context,
+                        "已导入 ${result.items.size} 个小程序",
                         Toast.LENGTH_SHORT,
                     ).show()
                     importText = ""

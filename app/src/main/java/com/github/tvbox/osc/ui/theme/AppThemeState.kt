@@ -17,6 +17,8 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
 import com.github.tvbox.osc.util.KV
+import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -40,11 +42,13 @@ object AppThemeState {
     fun setSource(source: Int) {
         KV.put(HawkConfig.THEME_SOURCE, source)
         current = current.copy(source = source)
+        DiagLog.log("theme: setSource source=$source")
     }
 
     fun setMode(mode: Int) {
         KV.put(HawkConfig.THEME_MODE, mode)
         current = current.copy(mode = mode)
+        DiagLog.log("theme: setMode mode=$mode")
     }
 
     fun setSeed(argb: Int) {

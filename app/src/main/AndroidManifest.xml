@@ -183,6 +183,9 @@
             android:screenOrientation="behind"
             android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity
+            android:name=".ui.activity.ReadingDiscoverActivity"
+            android:screenOrientation="behind" />
+        <activity
             android:name=".ui.activity.ReadingSourcesActivity"
             android:screenOrientation="behind" />
         <activity
@@ -202,7 +205,9 @@
             android:screenOrientation="behind" />
         <activity
             android:name=".miniapp.engine.MiniAppPlayerActivity"
+            android:launchMode="singleTop"
             android:screenOrientation="behind"
+            android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
 
         <service
@@ -260,6 +265,12 @@
             android:name="com.fongmi.android.tv.service.PlaybackService"
             android:foregroundServiceType="mediaPlayback"
             android:exported="false" />
+
+        <!-- 1.81：开源阅读 legado 入口。MainActivity 是 singleTask，配专属 taskAffinity
+             （反复进只有一张阅读卡片，返回回壳子）；legado 自带清单 87 个组件靠清单合并自动进来。 -->
+        <activity
+            android:name="io.legado.app.ui.main.MainActivity"
+            android:taskAffinity="com.github.avbox.osc.mod.reading" />
 
     </application>
 

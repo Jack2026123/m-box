@@ -378,3 +378,7 @@
     public static void close(long);
     public static void prepareTrackMetadata(long, int);
 }
+
+# 1.49：Rhino（小程序 JS 引擎）用反射 + 动态类加载，R8 不能动它
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn org.mozilla.javascript.**

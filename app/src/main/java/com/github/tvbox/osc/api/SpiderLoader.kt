@@ -92,7 +92,7 @@ class SpiderLoader {
             } catch (th: Throwable) {
                 LOG.e("echo---jar Loader threw exception: " + th.message)
             }
-            if (success) BootGuard.scheduleStableRunReset()
+            if (success) BootGuard.resetLoadCount()
             val result = success
             mainHandler.post(Runnable {
                 callback.complete(result)
@@ -192,10 +192,46 @@ class SpiderLoader {
         return "".toByteArray(Charset.defaultCharset())
     }
 
+    // 1.45：本地 spider 路径转成本地文件。认两种写法：expandConfigPaths 展开后
+    // 的裸绝对路径（/storage/.../*.jar），和 relativize 在 jar 位于输出目录外时
+    // 写的 "file:///storage/.../*.jar"。不是本地路径写法（http(s) 或 "./..." 等）
+    // 返回 null，走原来的下载流程；本地文件不存在也返回 null（由下载流程报错）。
+    private fun localJarFile(spider: String): File? {
+        val path = when {
+            spider.startsWith("file://") -> spider.substring("file://".length)
+            spider.startsWith("/") -> spider
+            else -> return null
+        }
+        val file = File(path)
+        return if (file.isFile) file else null
+    }
+
     private fun loadJar(useCache: Boolean, spider: String, callback: ApiConfig.LoadConfigCallback, retryCount: Int) {
         val urls = RegexUtils.getPattern(";md5;").split(spider)
         var jarUrl = urls[0]
         val md5 = if (urls.size > 1) urls[1].trim { it <= ' ' } else ""
+
+        // 1.45：本地 spider 直接从磁盘加载，不走网络下载。本地源生成的配置里
+        // spider 是本地 jar 路径（expandConfigPaths 已把 "./xxx.jar" 展开成裸
+        // 绝对路径；jar 在输出目录外时是 "file://..."）。以前这里原样当成远程
+        // 地址交给 OkHttp 下载，必然失败，启动就弹“网络错误 jar load err”。
+        // 远程 http(s) 地址不受影响，仍走下面的下载流程。
+        val localFile = localJarFile(jarUrl)
+        if (localFile != null) {
+            loadJarAsync(localFile, object : JarLoadCallback {
+                override fun complete(success: Boolean) {
+                    if (success) {
+                        LOG.i("echo---load-jar-success local:" + localFile.absolutePath)
+                        callback.success()
+                    } else {
+                        LOG.e("echo---jar Loader returned false local:" + localFile.absolutePath)
+                        callback.error(str(R.string.toast_jar_load_failed))
+                    }
+                }
+            })
+            return
+        }
+
         val cache = File(requireNotNull(App.getInstance()) { "app instance not ready" }.getFilesDir().getAbsolutePath() + "/csp/" + MD5.string2MD5(jarUrl) + ".jar")
 
         if (!md5.isEmpty() || useCache) {
@@ -296,6 +332,11 @@ class SpiderLoader {
 
     fun getCSP(sourceBean: SourceBean): Spider {
         val api = sourceBean.api ?: ""
+        // 1.51 海阔小程序（魔影整套逻辑）：hk://<规则名> 走 HkSpider，规则当标准源。
+        if (api.startsWith("hk://")) {
+            currentPyKey = ""
+            return com.github.tvbox.osc.miniapp.HkSpider(sourceBean.key, sourceBean.api)
+        }
         // 3.34 网页源（昏黄移植）：browser:// 走 BrowserSource；api="web" 或裸网址走 WebSpider
         // （BrowserMode 开关切开时也走 BrowserSource）。必须放在 js/py 判断之前——网址 path 里
         // 可能含 .py/.js（如 https://x.com/a.py），放后面会被误判进 py/js loader。

@@ -78,6 +78,11 @@ object ThemePresets {
         com.github.tvbox.osc.util.KV.put("theme_preset_id", preset.id)
     }
 
+    /** 当前选中的预设 id（点主题时写，手动拖杆时改成 custom）。 */
+    fun currentId(): String = com.github.tvbox.osc.util.KV.get("theme_preset_id", "")
+
+    // 1.93：七种风格预设（百变Emby）已拿掉。
+
     // 上一套快照（1.91）：点主题前把当前全量参数存成一串，格子末尾的
     // “返回上一套”可整套还原（含玻璃开关与文字色，滑杆还原补不回来的两处）。
     // 只在点主题时更新，手动拖杆不碰它；KV 持久化，重启后还在。

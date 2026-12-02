@@ -2195,6 +2195,17 @@ private fun NovelSettingsDialog(
                         onClick = { onChange(settings.copy(ttsChannel = 2)) },
                     )
                 }
+                // 1.52：朗读声音（Edge 网络通道用；系统通道不受影响）。
+                Text(text = "朗读声音", style = MaterialTheme.typography.labelLarge) // i18n: keep
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for ((label, voiceId) in ReaderStore.TTS_VOICE_OPTIONS) {
+                        ReaderModeChip(
+                            label = label, // i18n: keep
+                            selected = settings.ttsVoice == voiceId,
+                            onClick = { onChange(settings.copy(ttsVoice = voiceId)) },
+                        )
+                    }
+                }
                 // 1.93：阅读器路由开关。自带面板里它是关的，拨开就切回 Web。
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

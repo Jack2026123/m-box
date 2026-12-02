@@ -23,6 +23,8 @@ object HawkConfig {
     const val HOME_API = "home_api"
     // 2.00：记住的首页源归属的订阅地址；与当前配置地址一致才用旧记忆。
     const val HOME_API_URL = "home_api_url"
+    // 1.64：分订阅首页源记忆表 {订阅地址: 源 key}（muse 的做法，各订阅各记，切订阅互不干扰）。
+    const val HOME_API_MAP = "home_api_map"
     const val DEFAULT_PARSE = "parse_default"
     const val EXO_DECODE = "exo_decode"
     const val SUBTITLE_TEXT_STYLE = "subtitle_text_style"
@@ -165,6 +167,8 @@ object HawkConfig {
     const val FX_WALLPAPER_URL = "fx_wallpaper_url"
     const val FX_WALLPAPER_LOCAL = "fx_wallpaper_local"
     const val FX_WALLPAPER_VIDEO = "fx_wallpaper_video"
+    // 1.57：胶囊图片填充在位标记（底色图）。
+    const val CAPSULE_BG_IMAGE = "capsule_bg_image"
     const val FX_WALLPAPER_LEVEL = "fx_wallpaper_level"
     const val FX_WALLPAPER_EFFECT_ENABLED = "fx_wallpaper_effect_enabled"
     const val FX_GLOBAL_TRANSPARENT = "fx_global_transparent"
@@ -249,8 +253,14 @@ object HawkConfig {
     const val TMDB_ENABLE = "tmdb_enable"
     const val TMDB_POSTER_STYLE = "tmdb_poster_style"
     const val TMDB_API_KEY = "tmdb_api_key"
+    const val SAUCENAO_API_KEY = "saucenao_api_key"
     const val TMDB_API_BASE = "tmdb_api_base"
     const val TMDB_IMAGE_BASE = "tmdb_image_base"
     const val TMDB_API_BASE_DEFAULT = "https://api.tmdb.org"
     const val TMDB_IMAGE_BASE_DEFAULT = "https://images.tmdb.org/t/p"
+    // 1.37 WebHome 移植（B 只搬核心）：fm 桥接设置键
+    const val WEBHOME_FULLSCREEN = "webhome_fullscreen"
+    const val WEBHOME_GLOBAL_THEME = "webhome_global_theme"
+    const val WEBHOME_GLOBAL_THEME_URL = "webhome_global_theme_url"
+    const val WEBHOME_GLOBAL_THEME_TRUSTED_URL = "webhome_global_theme_trusted_url"
 }

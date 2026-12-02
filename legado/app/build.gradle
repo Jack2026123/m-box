@@ -1,0 +1,198 @@
+// 开源阅读 legado 主模块，已由 application 改造为 library，编入 avbox 同一个 APK。
+// 改造要点：
+//  1. com.android.application -> com.android.library，去掉 applicationId / signingConfigs /
+//     applicationIdSuffix / productFlavors / outputFileName 等只属于 apk 的配置
+//  2. 去掉 google-services 插件与 firebase 依赖（源码中无任何 Firebase 引用）
+//  3. 去掉 androidx.room 的 gradle 插件（与 AGP9 冲突），schema 导出改用 ksp 参数
+//  4. 去掉 download.gradle（cronet 的 jar 已随源码一起提交在 cronetlib/）
+//  5. 依赖统一走 legadoLibs 版本目录，避免与主工程 libs 冲突
+plugins {
+    alias legadoLibs.plugins.android.library
+    alias legadoLibs.plugins.kotlin.android
+    // parcelize 随 kotlin-gradle-plugin 一起在 classpath 上，不能再带版本号
+    id 'org.jetbrains.kotlin.plugin.parcelize'
+    alias legadoLibs.plugins.ksp
+}
+
+android {
+    namespace = 'io.legado.app'
+    compileSdk = 37
+
+    defaultConfig {
+        minSdk = 24
+        buildConfigField "String", "Cronet_Version", "\"128.0.6613.40\""
+        buildConfigField "String", "Cronet_Main_Version", "\"128.0.0.0\""
+        // library 的 BuildConfig 没有 APPLICATION_ID，而 legado 的 AppConst 要用它拼
+        // FileProvider authority（需与清单里的 ${applicationId}.fileProvider 一致）。
+        // 允许用 -PAVBOX_APPLICATION_ID=... 覆盖。
+        def hostAppId = (project.findProperty("AVBOX_APPLICATION_ID") ?: "com.github.avbox.osc.mod").toString()
+        buildConfigField "String", "APPLICATION_ID", "\"${hostAppId}\""
+        // 作为 library 时，消费方（avbox app）打 release 包会自动应用这些 R8 规则，
+        // 保证 legado 的反射 / 数据库 / 规则引擎不被裁剪
+        consumerProguardFiles 'proguard-rules.pro', 'cronet-proguard-rules.pro'
+    }
+
+    buildFeatures {
+        buildConfig = true
+        viewBinding = true
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    ksp {
+        arg("room.incremental", "true")
+        arg("room.expandProjection", "true")
+        arg("room.generateKotlin", "false")
+        arg("room.schemaLocation", "$projectDir/schemas")
+    }
+
+    compileOptions {
+        coreLibraryDesugaringEnabled = true
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+
+    sourceSets {
+        // schema 作为 androidTest assets 导出
+        androidTest.assets.srcDirs += files("$projectDir/schemas".toString())
+    }
+
+    lint {
+        checkDependencies = true
+        disable 'MissingTranslation'
+        abortOnError = false
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
+}
+
+dependencies {
+    coreLibraryDesugaring(legadoLibs.desugar)
+    testImplementation(legadoLibs.junit)
+    androidTestImplementation(legadoLibs.bundles.androidTest)
+
+    implementation(legadoLibs.kotlin.stdlib)
+    implementation(legadoLibs.bundles.coroutines)
+    implementation(legadoLibs.renderscript.intrinsics.replacement.toolkit)
+
+    // androidX
+    implementation(legadoLibs.core.ktx)
+    implementation(legadoLibs.appcompat.appcompat)
+    implementation(legadoLibs.activity.ktx)
+    implementation(legadoLibs.fragment.ktx)
+    implementation(legadoLibs.preference.ktx)
+    implementation(legadoLibs.androidx.constraintlayout)
+    implementation(legadoLibs.androidx.swiperefreshlayout)
+    implementation(legadoLibs.androidx.recyclerview)
+    implementation(legadoLibs.androidx.viewpager2)
+    implementation(legadoLibs.androidx.webkit)
+    implementation(legadoLibs.androidx.documentfile)
+
+    // google
+    implementation(legadoLibs.material)
+    implementation(legadoLibs.flexbox)
+    implementation(legadoLibs.gson)
+
+    // lifecycle
+    implementation(legadoLibs.lifecycle.common.java8)
+    implementation(legadoLibs.lifecycle.service)
+
+    // media
+    implementation(legadoLibs.media.media)
+    implementation(legadoLibs.media3.exoplayer)
+    implementation(legadoLibs.media3.datasource.okhttp)
+
+    // videoPlayer
+    // WenCore 原注释说 avbox 自带一整套 tv.danmaku.ijk.* 播放器源码，但本树（AVBox mod）
+    // 实测没有：源码、dex、app/libs 里全无 ijk。compileOnly + 排除导致 R8 报
+    // Missing class AbstractMediaPlayer / IMediaPlayer，Legado 视频播放运行期也会缺类。
+    // 改为 implementation 打进去（gsyijkjava 只有 Java 类，无 .so，不会与本地 aar 冲突）。
+    implementation 'io.github.carguo:gsyijkjava:1.0.0'
+    implementation(legadoLibs.gsyVideoPlayer.java)
+    implementation(legadoLibs.gsyVideoPlayer.exo2)
+    implementation(legadoLibs.danmakuFlameMaster)
+
+    // Splitties
+    implementation(legadoLibs.splitties.appctx)
+    implementation(legadoLibs.splitties.systemservices)
+    implementation(legadoLibs.splitties.views)
+
+    // room
+    implementation(legadoLibs.room.runtime)
+    implementation(legadoLibs.room.ktx)
+    ksp(legadoLibs.room.compiler)
+
+    // liveEventBus
+    implementation(legadoLibs.liveeventbus)
+
+    // 规则相关
+    implementation(legadoLibs.jsoup)
+    implementation(legadoLibs.json.path)
+    implementation(legadoLibs.jsoupxpath)
+    implementation(project(path: ':legado:modules:book'))
+    implementation(project(path: ':legado:modules:rhino'))
+
+    // 网络（cronet jar 直接随源码放在 cronetlib/）
+    implementation(legadoLibs.okhttp)
+    implementation(fileTree(dir: 'cronetlib', include: ['*.jar', '*.aar']))
+    implementation(legadoLibs.protobuf.javalite)
+
+    // Glide
+    implementation(legadoLibs.glide.glide)
+    implementation(legadoLibs.glide.okhttp)
+    // 说明：这里不再使用 ksp(glide-ksp)。
+    // Glide 的 KSP 需要读取依赖 jar 里的注解索引，在 Windows 上会触发 KSP 的
+    // "this and base files have different roots" 缺陷（工程与 Gradle 缓存不同盘符）。
+    // 对应生成的 com/bumptech/glide/GeneratedAppGlideModuleImpl.kt 已作为普通源码提交，
+    // 内容与 KSP 生成结果一致，行为等价。
+    implementation(legadoLibs.androidsvg)
+    implementation(legadoLibs.glide.svg)
+
+    // webServer 已裁剪（r601：并入壳子后不再提供 Web 服务/外部 API），
+    // nanohttpd 依赖与 assets/web 的网页界面一并移除
+
+    // 二维码
+    implementation(legadoLibs.zxing.lite)
+
+    // 颜色选择
+    implementation(legadoLibs.colorpicker)
+
+    // 压缩解压
+    implementation(legadoLibs.libarchive)
+
+    // apache
+    implementation(legadoLibs.commons.text)
+
+    // MarkDown
+    implementation(legadoLibs.markwon.core)
+    implementation(legadoLibs.markwon.image.glide)
+    implementation(legadoLibs.markwon.ext.tables)
+    implementation(legadoLibs.markwon.html)
+
+    // 转换繁体
+    implementation(legadoLibs.quick.chinese.transfer.core)
+
+    // 加解密类库，有些书源使用
+    implementation(legadoLibs.hutool.crypto)
+
+    implementation(legadoLibs.glide.recyclerview)
+
+    // 椒盐歌词
+    implementation(legadoLibs.lyricViewx)
+
+    // sora-editor 代码编辑器
+    implementation(platform(legadoLibs.soraEditor.bom))
+    implementation(legadoLibs.soraEditor.core)
+    implementation(legadoLibs.soraEditor.language.textmate)
+}

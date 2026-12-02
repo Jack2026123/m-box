@@ -159,8 +159,8 @@ class OpenSourceFileActivity : BaseActivity() {
 
     private fun rebuildGenerated() {
         try {
-            val generated = LocalSource.buildCached(true)
-            LocalSource.writeGenerated(generated)
+            // 1.41：按文件夹生成，每文件夹一份自动本地源.json。
+            LocalSource.writeGeneratedPerFolder()
             LocalSource.cache = null
         } catch (ignored: Throwable) {
         }

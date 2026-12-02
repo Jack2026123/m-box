@@ -80,9 +80,14 @@ public class LocalSourceDialog {
             }
             dirsText.setText(sb.toString());
             StringBuilder sb2 = new StringBuilder(context.getString(R.string.local_source_status, LocalSource.summary()));
-            String file = Prefers.getString("local_source_file");
-            if (TextUtils.isEmpty(file)) file = LocalSource.outputPath(LocalSource.loadSettings());
-            if (!TextUtils.isEmpty(file)) sb2.append("\n").append(context.getString(R.string.local_source_output, file));
+            // 1.41：按文件夹生成时列出每文件夹的生成文件（一行一个）。
+            ArrayList<String> files = LocalSource.generatedPaths();
+            if (files.isEmpty()) {
+                String file = Prefers.getString("local_source_file");
+                if (TextUtils.isEmpty(file)) file = LocalSource.outputPath(LocalSource.loadSettings());
+                if (!TextUtils.isEmpty(file)) files.add(file);
+            }
+            if (!files.isEmpty()) sb2.append("\n").append(context.getString(R.string.local_source_output, TextUtils.join("\n", files)));
             summaryText.setText(sb2.toString());
         };
         refresh[0].run();
@@ -171,10 +176,10 @@ public class LocalSourceDialog {
         }
         Notify.show(context.getString(R.string.local_source_scanning));
         new Thread(() -> {
-            JsonObject generated = LocalSource.buildCached(true);
-            String path = LocalSource.writeGenerated(generated);
-            if (path != null) Prefers.put("local_source_file", path);
-            if (path != null) LocalSourceHook.ensureLocalSubscription(path);
+            // 1.41：按文件夹生成，每文件夹一份自动本地源.json，订阅里就是几个接口。
+            ArrayList<String> paths = LocalSource.writeGeneratedPerFolder();
+            if (!paths.isEmpty()) Prefers.put("local_source_file", paths.get(0));
+            LocalSourceHook.ensureLocalSubscriptions(paths);
             String summary = Prefers.getString("local_source_summary");
             new Handler(Looper.getMainLooper()).post(() -> {
                 Notify.show(context.getString(R.string.local_source_done, summary));

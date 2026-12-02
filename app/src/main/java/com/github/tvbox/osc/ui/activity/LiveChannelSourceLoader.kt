@@ -8,6 +8,7 @@ import com.github.tvbox.osc.player.MyVideoView
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.KV
 import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import java.util.ArrayList
 
 internal class LiveChannelSourceLoader(
@@ -130,6 +131,8 @@ internal class LiveChannelSourceLoader(
     }
 
     private fun applyLiveChannelGroups(groups: List<LiveChannelGroup>) {
+        val channels = groups.sumOf { it.liveChannels?.size ?: 0 }
+        DiagLog.log("live: groups=${groups.size} channels=$channels")
         host.groups().clear()
         host.groups().addAll(groups)
         host.onChannelGroupsChanged()

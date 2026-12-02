@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.api.SortAdjuster
+import com.github.tvbox.osc.api.SourceSnapshot
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.bean.AbsSortXml
 import com.github.tvbox.osc.bean.AbsXml
@@ -19,6 +20,7 @@ import com.github.tvbox.osc.util.HistoryHelper
 import com.github.tvbox.osc.util.HomeSettings
 import com.github.tvbox.osc.util.KV
 import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import com.github.tvbox.osc.util.LanguageManager
 import com.github.tvbox.osc.util.PageJournal
 import kotlin.coroutines.resume
@@ -138,6 +140,17 @@ class HomeViewModel : ViewModel() {
         }
         sources.value = ApiConfig.get().getSwitchSourceBeanList()
         currentSource.value = ApiConfig.get().getHomeSourceBean()
+        // 1.64：配置还没加载完时，先显示上次存的快照（按订阅分开存），不用等重扫重载。
+        if (sources.value.isEmpty()) {
+            val apiUrl = KV.get(HawkConfig.API_URL, "")
+            val snap = SourceSnapshot.load(apiUrl)
+            if (snap != null) {
+                sources.value = snap.sites
+                val home = snap.sites.firstOrNull { it.key == snap.homeKey }
+                    ?: snap.sites.firstOrNull()
+                if (home != null) currentSource.value = home
+            }
+        }
         refreshSubscribes()
         scope.launch {
             AppBootstrap.state.collect {
@@ -173,6 +186,8 @@ class HomeViewModel : ViewModel() {
 
     fun switchSource(bean: SourceBean) {
         LOG.i("echo--sort-switch: key=${bean.key}")
+        // 1.55：点源先停下后台并发预热，集中火力加载点的这个源；首页 sort 结果到后再恢复预热。
+        ApiConfig.get().pauseSpiderWarming()
         ApiConfig.get().setSourceBean(bean)
         currentSource.value = bean
         loadHome()
@@ -212,13 +227,14 @@ class HomeViewModel : ViewModel() {
         staleLoaders.forEach { it.release() }
         loadGeneration++
         armWatchdog()
-        sortViewModel.getSort(loadingSourceKey, HomeSettings.current() == HomeSettings.HomeLayout.Horizontal)
+        sortViewModel.getSort(loadingSourceKey, HomeSettings.loadsAllPartitions(HomeSettings.current()))
     }
 
     private fun onHomeLoadTimeout() {
         val recLoading = rec.value.state == PartitionState.Loading
         val partitionLoading = partitions.value.any { it.state == PartitionState.Loading }
         if (!recLoading && !partitionLoading) return
+        DiagLog.log("home: load timeout src=$loadingSourceKey recLoading=$recLoading partitionLoading=$partitionLoading")
         if (recLoading) {
             rec.value = Rec(PartitionState.Error, emptyList())
         }
@@ -252,7 +268,7 @@ class HomeViewModel : ViewModel() {
         sortsLoaded.value = false
         pageLoading.value = true
         armWatchdog()
-        sortViewModel.getSort(key, HomeSettings.current() == HomeSettings.HomeLayout.Horizontal)
+        sortViewModel.getSort(key, HomeSettings.loadsAllPartitions(HomeSettings.current()))
     }
 
     fun ensureLoaded(sortId: String) {
@@ -266,7 +282,7 @@ class HomeViewModel : ViewModel() {
     }
 
     fun onLayoutChanged() {
-        if (HomeSettings.current() != HomeSettings.HomeLayout.Horizontal) return
+        if (!HomeSettings.loadsAllPartitions(HomeSettings.current())) return
         val idle = partitions.value.filter { it.state == PartitionState.Idle }
         if (idle.isNotEmpty()) {
             partitions.value = partitions.value.map {
@@ -294,6 +310,8 @@ class HomeViewModel : ViewModel() {
             sorts.value = emptyList()
             allSorts.value = emptyList()
             sortsLoaded.value = true
+            // 1.55：sort 落定，恢复后台预热（继续并发其余源）。
+            ApiConfig.get().resumeSpiderWarming()
             return
         }
         if (absXml?.sourceKey != null && absXml.sourceKey != key) {
@@ -305,7 +323,7 @@ class HomeViewModel : ViewModel() {
             if (!sortRetried) {
                 sortRetried = true
                 LOG.i("echo--sort-retry: src=$key")
-                sortViewModel.getSort(key, HomeSettings.current() == HomeSettings.HomeLayout.Horizontal)
+                sortViewModel.getSort(key, HomeSettings.loadsAllPartitions(HomeSettings.current()))
                 return
             }
             LOG.i("echo--sort-failed: src=$key")
@@ -315,6 +333,8 @@ class HomeViewModel : ViewModel() {
             sorts.value = emptyList()
             allSorts.value = emptyList()
             sortsLoaded.value = true
+            // 1.55：sort 落定（失败也算），恢复后台预热。
+            ApiConfig.get().resumeSpiderWarming()
             return
         }
 
@@ -343,7 +363,7 @@ class HomeViewModel : ViewModel() {
                 scope.launch {
                     delay(2000)
                     if (loadingSourceKey == key && loadGeneration == gen) {
-                        sortViewModel.getSort(key, HomeSettings.current() == HomeSettings.HomeLayout.Horizontal)
+                        sortViewModel.getSort(key, HomeSettings.loadsAllPartitions(HomeSettings.current()))
                     }
                 }
                 return
@@ -355,10 +375,12 @@ class HomeViewModel : ViewModel() {
             sorts.value = emptyList()
             allSorts.value = emptyList()
             sortsLoaded.value = true
+            // 1.55：sort 落定（空结果也算），恢复后台预热。
+            ApiConfig.get().resumeSpiderWarming()
             return
         }
         sorts.value = visible
-        val vertical = HomeSettings.current() == HomeSettings.HomeLayout.Vertical
+        val vertical = HomeSettings.isGridLayout(HomeSettings.current())
         val active = activeSortId?.takeIf { id -> visible.any { it.id == id } } ?: visible.firstOrNull()?.id
         activeSortId = active
         val newPartitions = visible.map { sort ->
@@ -371,6 +393,8 @@ class HomeViewModel : ViewModel() {
         partitions.value = newPartitions
         LOG.i("echo--sort-partitions: n=${newPartitions.size}")
         sortsLoaded.value = true
+        // 1.55：点的源首页加载完，恢复后台预热（继续并发其余源）。
+        ApiConfig.get().resumeSpiderWarming()
         newPartitions
             .filter { it.state == PartitionState.Loading }
             .forEach { p -> requestPartition(p, Partition.FIRST_PAGE) }
@@ -479,7 +503,7 @@ class HomeViewModel : ViewModel() {
     }
 
     fun refreshPartitions() {
-        val vertical = HomeSettings.current() == HomeSettings.HomeLayout.Vertical
+        val vertical = HomeSettings.isGridLayout(HomeSettings.current())
         val active = activeSortId
         val targets = if (vertical) {
             partitions.value.filter { it.sort.id == active }

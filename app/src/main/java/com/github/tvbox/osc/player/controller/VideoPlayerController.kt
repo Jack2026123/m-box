@@ -513,6 +513,11 @@ class VideoPlayerController(
         config.updatePlayerCfgState()
     }
 
+    // 1.77：藏起本播放器不支持的按钮（controlId 集合），只影响本播放器。
+    fun setHiddenPlayerControls(ids: Set<String>) {
+        state.hiddenControlIds = ids
+    }
+
     override fun showParse(userJxList: Boolean) {
         showParseFlag = userJxList
         state.showParseRow = userJxList

@@ -1,4 +1,6 @@
 <resources>
+    <!-- 1.83：应用名在繁体中文（香港）下也必须是 AVBox，覆盖 Legado 的 values-zh-rHK app_name=閲讀 -->
+    <string name="app_name">AVBox</string>
     <string name="subtitle_local">選擇本地字幕</string>
     <string name="common_vod">點播</string>
     <string name="common_load_failed_network">載入失敗，請檢查網絡</string>

@@ -3,6 +3,7 @@ package com.github.tvbox.osc.ui.components
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,9 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -118,62 +119,81 @@ fun SearchSettingsSheet(onDismiss: () -> Unit, onSelectionChanged: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
             )
-            CapsuleSegmentedButton(
-                options = listOf(
-                    SegmentOption(
-                        label = stringResource(R.string.search_layout_horizontal),
-                        value = HomeSettings.HomeLayout.Horizontal,
-                        iconPainter = painterResource(R.drawable.ic_layout_horizontal),
-                    ),
-                    SegmentOption(
-                        label = stringResource(R.string.search_layout_vertical),
-                        value = HomeSettings.HomeLayout.Vertical,
-                        iconPainter = painterResource(R.drawable.ic_layout_vertical),
-                    ),
-                ),
-                selectedValue = homeLayout,
-                onOptionSelected = { HomeSettings.setLayout(it) },
-                style = SegmentStyle.Separated,
-                containerColor = MaterialTheme.colorScheme.surfaceBright,
+            // 1.92：四种布局，一行四个胶囊（只做轮播，分区、榜单已拿掉）。
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-            )
+            ) {
+                SearchToggleCapsule(
+                    text = stringResource(R.string.search_layout_horizontal),
+                    checked = homeLayout == HomeSettings.HomeLayout.Horizontal,
+                    onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Horizontal) },
+                    modifier = Modifier.weight(1f),
+                )
+                SearchToggleCapsule(
+                    text = stringResource(R.string.search_layout_vertical),
+                    checked = homeLayout == HomeSettings.HomeLayout.Vertical,
+                    onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Vertical) },
+                    modifier = Modifier.weight(1f),
+                )
+                SearchToggleCapsule(
+                    text = stringResource(R.string.search_layout_simple),
+                    checked = homeLayout == HomeSettings.HomeLayout.Simple,
+                    onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Simple) },
+                    modifier = Modifier.weight(1f),
+                )
+                SearchToggleCapsule(
+                    text = stringResource(R.string.search_layout_carousel),
+                    checked = homeLayout == HomeSettings.HomeLayout.Carousel,
+                    onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Carousel) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         },
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             SettingsGroup(title = null) {
                 SettingsCard(
                     position = SettingsCardPosition.SINGLE,
-                    color = MaterialTheme.colorScheme.surfaceBright,
+                    // 1.93：卡片底色跟弹层底色一样（surfaceContainer），不然卡片白底
+                    // 会从胶囊缝里透出来，两个白胶囊看着像连成了一长条。
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    SettingsSwitchRow(
-                        title = stringResource(R.string.search_exact),
-                        compact = true,
-                        checked = exactMatch,
-                        onCheckedChange = {
-                            exactMatch = it
-                            SearchSettings.setExactMatchEnabled(it)
-                        },
-                    )
-                    SettingsSwitchRow(
-                        title = "仅快速搜索源",
-                        compact = true,
-                        checked = quickOnly,
-                        onCheckedChange = {
-                            quickOnly = it
-                            SearchSettings.setQuickOnlyEnabled(it)
-                        },
-                    )
-                    SettingsSwitchRow(
-                        title = "关键词繁转简",
-                        compact = true,
-                        checked = keywordT2s,
-                        onCheckedChange = {
-                            keywordT2s = it
-                            SearchSettings.setKeywordT2sEnabled(it)
-                        },
-                    )
+                    // 1.92：精搜/快搜/繁简三开关改成一排三个胶囊，各自点按开关（选中=开）。
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SearchToggleCapsule(
+                            text = "精准搜",
+                            checked = exactMatch,
+                            onToggle = {
+                                exactMatch = !exactMatch
+                                SearchSettings.setExactMatchEnabled(exactMatch)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        SearchToggleCapsule(
+                            text = "快速搜",
+                            checked = quickOnly,
+                            onToggle = {
+                                quickOnly = !quickOnly
+                                SearchSettings.setQuickOnlyEnabled(quickOnly)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        SearchToggleCapsule(
+                            text = "繁简搜",
+                            checked = keywordT2s,
+                            onToggle = {
+                                keywordT2s = !keywordT2s
+                                SearchSettings.setKeywordT2sEnabled(keywordT2s)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
             Row(
@@ -341,5 +361,40 @@ private fun SourceCard(
                 }
             }
         }
+    }
+}
+
+/** 1.92：搜索开关胶囊（精准搜/快速搜/繁简搜）——各自点按开关，选中=开（主色底），未选=关（描边）。 */
+@Composable
+private fun SearchToggleCapsule(
+    text: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                if (checked) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surface,
+            )
+            .border(
+                width = 1.dp,
+                color = if (checked) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(20.dp),
+            )
+            .clickable { onToggle() }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (checked) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
     }
 }

@@ -84,5 +84,28 @@ class SpiderDebug {
             } catch (th: Throwable) {
             }
         }
+
+        // 1.39：真实域名兜底（muse-build 做法）——蜘蛛最近一次网络请求的来源，10 分钟有效。
+        // 只记最近一次（全局）；SortLoader 首页加载后按源记到 SiteLiveHost，解析主页时当兜底。
+        @Volatile
+        private var lastSpiderOrigin: String? = null
+        @Volatile
+        private var lastSpiderOriginAt: Long = 0
+        private const val SPIDER_ORIGIN_TTL_MS = 10L * 60L * 1000L
+
+        @JvmStatic
+        fun recordSpiderOrigin(origin: String?) {
+            if (origin.isNullOrEmpty()) return
+            lastSpiderOrigin = origin
+            lastSpiderOriginAt = System.currentTimeMillis()
+        }
+
+        @JvmStatic
+        fun lastSpiderOrigin(): String? {
+            val origin = lastSpiderOrigin ?: return null
+            if (origin.isEmpty()) return null
+            if (System.currentTimeMillis() - lastSpiderOriginAt > SPIDER_ORIGIN_TTL_MS) return null
+            return origin
+        }
     }
 }

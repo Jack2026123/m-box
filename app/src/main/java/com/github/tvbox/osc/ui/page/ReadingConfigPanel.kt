@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.player.ui.findActivityOrNull
+import com.github.avbox.osc.novel.LegadoEntry
 import com.github.tvbox.osc.reading.ReadingStore
 import com.github.tvbox.osc.ui.activity.ConfigManageActivity
 import com.github.tvbox.osc.ui.components.AVBoxAlertDialog
@@ -82,6 +84,9 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReadingConfigPanel(vm: ConfigManageViewModel) {
+    // 1.81：内置书源已去掉（不要内置）——阅读用完整 Legado，书源在 Legado 里自己加。
+    // 1.85：点订阅直接进 Legado，需要 context。
+    val context = LocalContext.current
     val subscriptions by ReadingStore.subscriptions.collectAsState()
     val activeUrl by ReadingStore.activeUrl.collectAsState()
     val manageMode by vm.manageMode.collectAsState()
@@ -129,7 +134,9 @@ fun ReadingConfigPanel(vm: ConfigManageViewModel) {
                                 if (manageMode) {
                                     vm.toggleReadingSelected(item.url)
                                 } else {
-                                    ReadingStore.setActive(item.url)
+                                    // 1.85：点订阅直接进 Legado 书架（以前是 setActive → 首页
+                                    // 占位页还要再点一下，逻辑错了）。
+                                    LegadoEntry.start(context)
                                 }
                             },
                             onLongClick = {
@@ -248,7 +255,8 @@ fun ReadingAddDialog(
             busy = false
             result.fold(
                 onSuccess = { entry ->
-                    ReadingStore.setActive(entry.url)
+                    // 1.85：加完直接进 Legado（以前 setActive 只会切到首页占位页）。
+                    LegadoEntry.start(context)
                     onAdded()
                     onDismiss()
                 },
@@ -290,7 +298,8 @@ fun ReadingAddDialog(
                                         name.trim().ifBlank { fileName },
                                         text,
                                     )
-                                    ReadingStore.setActive(entry.url)
+                                    // 1.85：导完直接进 Legado。
+                                    LegadoEntry.start(context)
                                     onAdded()
                                     onDismiss()
                                 }

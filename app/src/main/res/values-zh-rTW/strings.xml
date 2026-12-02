@@ -1,0 +1,4 @@
+<resources>
+    <!-- 1.83：应用名在繁体中文（台湾）下也必须是 AVBox，覆盖 Legado 的 values-zh-rTW app_name=閱讀 -->
+    <string name="app_name">AVBox</string>
+</resources>

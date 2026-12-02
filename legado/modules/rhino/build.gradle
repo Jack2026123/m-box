@@ -1,0 +1,41 @@
+plugins {
+    alias legadoLibs.plugins.android.library
+    alias legadoLibs.plugins.kotlin.android
+}
+
+android {
+    namespace = 'com.script'
+    compileSdk = 37
+
+    defaultConfig {
+        minSdk = 24
+        consumerProguardFiles "consumer-rules.pro"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+
+    lint {
+        checkDependencies = true
+        abortOnError = false
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
+}
+
+dependencies {
+    api legadoLibs.mozilla.rhino
+
+    implementation(legadoLibs.kotlinx.coroutines.core)
+    implementation(legadoLibs.okhttp)
+    implementation(legadoLibs.androidx.collection)
+    // 1.81：RhinoClassShutter 直接引用 okio.FileSystem/FileHandle/Path，okhttp 的
+    // 传递 okio 不进编译 classpath，这里显式声明（用主工程 libs 的 3.18.2，已在本地仓库）
+    implementation(libs.okio)
+}

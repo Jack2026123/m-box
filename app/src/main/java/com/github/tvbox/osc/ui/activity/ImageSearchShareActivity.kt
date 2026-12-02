@@ -9,6 +9,7 @@ import android.os.Looper
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -57,6 +59,8 @@ import com.github.tvbox.osc.base.BaseActivity
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.player.imagesearch.ImageSearchApi
 import com.github.tvbox.osc.player.imagesearch.ImageSearchPlay
+import com.github.tvbox.osc.player.imagesearch.ReverseImageApi
+import com.github.tvbox.osc.player.ui.SauceNaoKeyRow
 import com.github.tvbox.osc.ui.components.SheetHostScaffold
 import com.github.tvbox.osc.ui.components.WallpaperBackdropPage
 import com.github.tvbox.osc.ui.page.openVodCardOrDetail
@@ -85,6 +89,10 @@ class ImageSearchShareActivity : BaseActivity() {
     private var results by mutableStateOf<List<ImageSearchApi.VideoResult>?>(null)
     private var searchError by mutableStateOf<String?>(null)
     private var elapsedMs by mutableStateOf(0L)
+    // 1.94 二合一：找片 / 找图出处 切换；找图的结果和报错单独存。
+    private var searchMode by mutableStateOf(ReverseImageApi.ImageSearchMode.VIDEO)
+    private var revResults by mutableStateOf<List<ReverseImageApi.ReverseMatch>?>(null)
+    private var revError by mutableStateOf<String?>(null)
 
     private val sourceHits = mutableStateListOf<Movie.Video>()
     private var sourceTotal by mutableStateOf(0)
@@ -208,10 +216,13 @@ class ImageSearchShareActivity : BaseActivity() {
         }
     }
 
+    /** 1.94 二合一：按当前模式走找片（avscan）或找图出处（IQDB + SauceNAO）。 */
     private fun runSearch(bitmap: Bitmap) {
         stage = Stage.SEARCHING
         searchError = null
+        revError = null
         results = null
+        revResults = null
         val copy = try {
             bitmap.copy(Bitmap.Config.ARGB_8888, false)
         } catch (e: Exception) {
@@ -219,7 +230,7 @@ class ImageSearchShareActivity : BaseActivity() {
         }
         if (copy == null) {
             mainHandler.post {
-                searchError = "这张图读不出来"
+                setModeError("这张图读不出来")
                 stage = Stage.RESULTS
             }
             return
@@ -228,27 +239,51 @@ class ImageSearchShareActivity : BaseActivity() {
         val bytes = ImageSearchApi.compressFrame(copy)
         if (bytes == null) {
             mainHandler.post {
-                searchError = "这张图读不出来"
+                setModeError("这张图读不出来")
                 stage = Stage.RESULTS
             }
             return
         }
-        ImageSearchApi.search(bytes, object : ImageSearchApi.SearchCallback {
-            override fun onSuccess(list: List<ImageSearchApi.VideoResult>, ms: Long) {
-                mainHandler.post {
-                    results = list
-                    elapsedMs = ms
-                    stage = Stage.RESULTS
+        if (searchMode == ReverseImageApi.ImageSearchMode.VIDEO) {
+            ImageSearchApi.search(bytes, object : ImageSearchApi.SearchCallback {
+                override fun onSuccess(list: List<ImageSearchApi.VideoResult>, ms: Long) {
+                    mainHandler.post {
+                        results = list
+                        elapsedMs = ms
+                        stage = Stage.RESULTS
+                    }
                 }
-            }
 
-            override fun onError(message: String) {
-                mainHandler.post {
-                    searchError = message
-                    stage = Stage.RESULTS
+                override fun onError(message: String) {
+                    mainHandler.post {
+                        searchError = message
+                        stage = Stage.RESULTS
+                    }
                 }
-            }
-        })
+            })
+        } else {
+            ReverseImageApi.search(bytes, object : ReverseImageApi.SearchCallback {
+                override fun onSuccess(list: List<ReverseImageApi.ReverseMatch>, ms: Long) {
+                    mainHandler.post {
+                        revResults = list
+                        elapsedMs = ms
+                        stage = Stage.RESULTS
+                    }
+                }
+
+                override fun onError(message: String) {
+                    mainHandler.post {
+                        revError = message
+                        stage = Stage.RESULTS
+                    }
+                }
+            })
+        }
+    }
+
+    private fun setModeError(message: String) {
+        if (searchMode == ReverseImageApi.ImageSearchMode.VIDEO) searchError = message
+        else revError = message
     }
 
     /** 点编号：先把源配置加载出来（走缓存），有源了再出找源页边找边回“已出 N 源 / 共 M 源”，点一条结果进详情播。 */
@@ -328,7 +363,7 @@ class ImageSearchShareActivity : BaseActivity() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "识图搜片",
+                    text = if (searchMode == ReverseImageApi.ImageSearchMode.VIDEO) "识图搜片" else "找图出处",
                     color = MaterialTheme.colorScheme.onSurface,
                     fontSize = MaterialTheme.typography.titleLarge.fontSize,
                     fontWeight = FontWeight.Bold,
@@ -338,6 +373,20 @@ class ImageSearchShareActivity : BaseActivity() {
                     Text(text = "关闭", color = MaterialTheme.colorScheme.onSurface)
                 }
             }
+            // 1.94 二合一：找片 / 找图出处 切换。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (searchMode == ReverseImageApi.ImageSearchMode.VIDEO) {
+                    Button(onClick = {}) { Text(text = "找片") }
+                    OutlinedButton(onClick = { searchMode = ReverseImageApi.ImageSearchMode.REVERSE }) { Text(text = "找图出处") }
+                } else {
+                    OutlinedButton(onClick = { searchMode = ReverseImageApi.ImageSearchMode.VIDEO }) { Text(text = "找片") }
+                    Button(onClick = {}) { Text(text = "找图出处") }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             val bmp = sharedBitmap
             if (bmp != null) {
                 Image(
@@ -355,8 +404,16 @@ class ImageSearchShareActivity : BaseActivity() {
                     // 确认弹框盖在图上，取消就关掉本页。
                     AlertDialog(
                         onDismissRequest = { finish() },
-                        title = { Text(text = "识图搜片") },
-                        text = { Text(text = "检测到分享的图片，是否用「识图搜片」识别作品编号？") },
+                        title = { Text(text = if (searchMode == ReverseImageApi.ImageSearchMode.VIDEO) "识图搜片" else "找图出处") },
+                        text = {
+                            Text(
+                                text = if (searchMode == ReverseImageApi.ImageSearchMode.VIDEO) {
+                                    "检测到分享的图片，是否用「识图搜片」识别作品编号？"
+                                } else {
+                                    "检测到分享的图片，是否用「找图出处」找这张图的来源？"
+                                },
+                            )
+                        },
                         confirmButton = {
                             TextButton(onClick = {
                                 val b = sharedBitmap
@@ -402,12 +459,59 @@ class ImageSearchShareActivity : BaseActivity() {
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    val err = searchError
+                    // 1.94 二合一：找片看找片的报错/结果，找图看找图的。
+                    val err = if (searchMode == ReverseImageApi.ImageSearchMode.VIDEO) searchError else revError
                     if (err != null) {
                         Text(
                             text = err,
                             color = MaterialTheme.colorScheme.error,
                         )
+                    } else if (searchMode == ReverseImageApi.ImageSearchMode.REVERSE) {
+                        val revList = revResults ?: emptyList()
+                        Text(
+                            text = "识别到 " + revList.size + " 个候选，点击一条在浏览器打开出处 · 用时 " + (elapsedMs / 1000) + " 秒",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        SauceNaoKeyRow()
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            items(revList) { match ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (match.url.isNotEmpty()) {
+                                                try {
+                                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(match.url)))
+                                                } catch (ignored: Exception) {
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    ShareReverseThumbImage(match.thumb)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = match.title,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = match.service + " · " + ImageSearchApi.tierText(ImageSearchApi.tierOf(match.similarity)) + " " + match.similarity + " 分",
+                                            color = when (ImageSearchApi.tierOf(match.similarity)) {
+                                                ImageSearchApi.Tier.HIGH -> MaterialTheme.colorScheme.primary
+                                                ImageSearchApi.Tier.MID -> MaterialTheme.colorScheme.tertiary
+                                                ImageSearchApi.Tier.LOW -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         val list = results ?: emptyList()
                         Text(
@@ -604,5 +708,29 @@ private fun ShareThumbImage(path: String) {
         )
     } else {
         Box(Modifier.size(160.dp, 90.dp))
+    }
+}
+
+/** 1.94 二合一：找图出处缩略图，走 ReverseImageApi.fetchThumb（内存直取，不落盘）。 */
+@Composable
+private fun ShareReverseThumbImage(url: String) {
+    val mainHandler = androidx.compose.runtime.remember { Handler(Looper.getMainLooper()) }
+    var bitmap by androidx.compose.runtime.remember(url) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    androidx.compose.runtime.LaunchedEffect(url) {
+        ReverseImageApi.fetchThumb(url) { bmp ->
+            mainHandler.post { bitmap = bmp }
+        }
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(96.dp, 96.dp),
+        )
+    } else {
+        Box(Modifier.size(96.dp, 96.dp))
     }
 }

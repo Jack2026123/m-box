@@ -123,6 +123,9 @@ class MiniAppRule {
     var sdetailFindRule: String = ""
     var searchFind: String = ""
     var searchUrl: String = ""
+    // 海阔思路：详情规则不带 search_url。copyForDetail 置 true，建页时据此设 isDetail，
+    // 详情页就不显示搜索框和分页（海阔的详情规则是新 new 的，本来就没有 search_url）。
+    var isDetailPage: Boolean = false
     var selected: Boolean = false
     var sortName: String = ""
     var sortUrl: String = ""
@@ -191,6 +194,7 @@ class MiniAppRule {
         c.sdetailFindRule = sdetailFindRule
         c.searchFind = searchFind
         c.searchUrl = searchUrl
+        c.isDetailPage = isDetailPage
         c.selected = selected
         c.sortName = sortName
         c.sortUrl = sortUrl
@@ -216,6 +220,10 @@ class MiniAppRule {
             c.colType = detailColType
         }
         c.url = item.url
+        // 海阔思路：详情规则是新 new 的，不带 search_url，详情页自然没有搜索框。
+        // 这里把 searchUrl 清掉，并打上详情标记，建页时据此设 isDetail（也不显示分页）。
+        c.searchUrl = ""
+        c.isDetailPage = true
         if (item.extra.isNotEmpty()) {
             val t = item.extra.trim()
             val jsonOk = (t.startsWith("{") || t.startsWith("[")) && try {

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.api.SourceSnapshot
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.io.removeLocalCopy
 import com.github.tvbox.osc.util.ApiLineSignal
@@ -473,6 +474,8 @@ class ConfigManageViewModel(
         KV.put(subscribeKeyOf(mode), ArrayList(remaining))
         val removedUrls = target.map { parseSubscribe(it).url }
         BootGuard.forgetSources(removedUrls)
+        // 1.64：删订阅时一起删掉它的源列表快照文件，删干净。
+        if (vod) removedUrls.forEach { SourceSnapshot.delete(it) }
         disabledUrls.value = disabledUrls.value - removedUrls
         val copyUrls = removedUrls.filterNot {
             activeInEitherMode(it) || referencedBySubscribes(it) || referencedByRepo(it)

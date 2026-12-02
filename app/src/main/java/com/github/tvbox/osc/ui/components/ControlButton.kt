@@ -17,11 +17,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.paint
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.github.tvbox.osc.ui.theme.ControlGroup
 import com.github.tvbox.osc.ui.theme.ControlTheme
@@ -29,6 +33,8 @@ import com.github.tvbox.osc.ui.theme.ControlThemePresets
 import com.github.tvbox.osc.ui.theme.ControlThemeStore
 import com.github.tvbox.osc.ui.theme.EffectsState
 import com.github.tvbox.osc.ui.theme.resolveUserKind
+
+
 
 /**
  * 3.07 百变控件 · 第一阶段地基：共享按钮包装。
@@ -448,9 +454,10 @@ fun ControlButton(
         horizontal = (16.dp * style.sizeScale * selScale),
         vertical = (8.dp * style.sizeScale * selScale),
     )
-    val textStyle = MaterialTheme.typography.labelLarge.copy(
+    val baseTextStyle = MaterialTheme.typography.labelLarge.copy(
         fontSize = MaterialTheme.typography.labelLarge.fontSize * style.fontScale,
     )
+    val textStyle: TextStyle = baseTextStyle
     val baseModifier = modifier.heightIn(min = (40.dp * style.sizeScale * selScale))
     // 1.14：胶囊类走 morph（底 + 亮面一道画）；卡片组/海报仍走顶部一道亮面。
     val borderedModifier = baseModifier.border(

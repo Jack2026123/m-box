@@ -26,9 +26,9 @@ object LocalSourceHook {
         }
     }
 
-    // 扫描后自动建本地源订阅：订阅点播里保证有一条指向生成文件的条目，
-    // 条目名取生成文件名（去 .json 后缀，默认即 自动本地源；自定义文件名同样生效）；
-    // 已存在同 URL 的条目时不重复建、不改用户改过的名字。
+    // 1.41：扫描后自动建本地源订阅——每文件夹一份生成文件，订阅里就是几个接口。
+    // 条目名按文件夹区分（自动本地源-最新 / 自动本地源-海豚湾）；自定义文件名同样生效。
+    // 已存在同 URL 的条目时不重复建；名字还是默认的「自动本地源」时换成带文件夹的区分名，用户改过的名字不动。
     @JvmStatic
     fun ensureLocalSubscription(generatedPath: String?) {
         try {
@@ -36,16 +36,27 @@ object LocalSourceHook {
             val storageRoot = Environment.getExternalStorageDirectory().absolutePath
             val url = toClanApi(generatedPath, storageRoot) ?: return
             val list = ArrayList(KV.get(HawkConfig.SUBSCRIBE_LIST, ArrayList<String>()))
-            val exists = list.any { it.substringAfter("\t", "") == url }
-            if (!exists) {
-                var entryName = java.io.File(generatedPath).name
-                if (entryName.endsWith(".json")) entryName = entryName.dropLast(5)
-                if (entryName.isEmpty()) entryName = "自动本地源"
+            val entryName = LocalSource.generatedEntryName(generatedPath)
+            val idx = list.indexOfFirst { it.substringAfter("\t", "") == url }
+            if (idx < 0) {
                 list.add("$entryName\t$url")
                 KV.put(HawkConfig.SUBSCRIBE_LIST, list)
+            } else {
+                val oldName = list[idx].substringBefore("\t", "")
+                if (oldName == "自动本地源" && oldName != entryName) {
+                    list[idx] = "$entryName\t$url"
+                    KV.put(HawkConfig.SUBSCRIBE_LIST, list)
+                }
             }
         } catch (ignored: Throwable) {
         }
+    }
+
+    // 1.41：按文件夹生成时，每文件夹的生成文件各建一条订阅（勾几个文件夹就建几个）。
+    @JvmStatic
+    fun ensureLocalSubscriptions(paths: List<String>?) {
+        if (paths == null) return
+        for (p in paths) ensureLocalSubscription(p)
     }
 
     private fun isUserOwnedLocalConfig(configUrl: String?): Boolean {
@@ -53,8 +64,7 @@ object LocalSourceHook {
         if (url.isEmpty()) return false
         val path = LocalSource.configFilePath(url)
         if (path.isEmpty()) return false
-        val generated = LocalSource.outputPath(LocalSource.loadSettings())
-        if (generated.isEmpty()) return true
-        return LocalSource.normalizePath(path) != LocalSource.normalizePath(generated)
+        // 1.41：任一文件夹的自动本地源.json 都算生成的（不是用户自己的订阅）。
+        return !LocalSource.isGeneratedPath(path)
     }
 }

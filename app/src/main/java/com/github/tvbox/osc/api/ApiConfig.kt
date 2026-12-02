@@ -29,6 +29,7 @@ import com.github.tvbox.osc.util.HeaderGuard
 import com.github.tvbox.osc.util.HistoryHelper
 import com.github.tvbox.osc.util.KV
 import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import com.github.tvbox.osc.util.LanguageManager
 import com.github.tvbox.osc.util.LocalAddress
 import com.github.tvbox.osc.util.RegexUtils
@@ -37,6 +38,7 @@ import com.github.tvbox.osc.util.live.TxtSubscribe
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.reflect.TypeToken
 
 import org.json.JSONObject
 
@@ -238,6 +240,34 @@ class ApiConfig private constructor() {
         } catch (e: Exception) {
             LOG.i("web source inject failed: $e")
         }
+        // 1.51 海阔小程序（魔影整套逻辑）：已装小程序规则当 [hk] 源注入 sites 数组；
+        // 同 key 以订阅/本地源优先（不覆盖）。注入后 sourceBeanList、首页记忆、换源、搜索全走现有链路。
+        try {
+            val sitesArr = infoJson.getAsJsonArray("sites") ?: JsonArray().also { infoJson.add("sites", it) }
+            val existKeys = HashSet<String>()
+            for (el in sitesArr) {
+                try { existKeys.add(el.asJsonObject.get("key").asString) } catch (_: Exception) {}
+            }
+            for (item in com.github.tvbox.osc.miniapp.MiniAppStore.items.value) {
+                val key = "hk://" + item.name
+                if (existKeys.contains(key)) continue
+                val rule = try {
+                    com.github.tvbox.osc.miniapp.engine.MiniAppRule.fromJson(item.ruleJson)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                val obj = JsonObject()
+                obj.addProperty("key", key)
+                obj.addProperty("name", com.github.tvbox.osc.miniapp.HkSpider.siteName(item.name, rule))
+                obj.addProperty("type", 3)
+                obj.addProperty("api", key)
+                obj.addProperty("searchable", if (rule.searchUrl.isNotEmpty()) 1 else 0)
+                sitesArr.add(obj)
+                existKeys.add(key)
+            }
+        } catch (e: Exception) {
+            LOG.i("hk source inject failed: $e")
+        }
         configLogo = DefaultConfig.safeJsonString(infoJson, "logo", "")
         spiderLoader.spider = DefaultConfig.safeJsonString(infoJson, "spider", "")
         spiderLoader.setJarCache(DefaultConfig.safeJsonString(infoJson, "jarCache", "true"))
@@ -250,21 +280,23 @@ class ApiConfig private constructor() {
         sourceBeanList = siteMap
         val firstSite = firstVisibleSite(sites)
         if (sourceBeanList.size > 0) {
-            // 2.00：首页记忆按订阅归属存。1.98 的内存版只管会话内切换，
-            // 升级后首次打开内存是空的，旧记忆又把本地站粘回来，所以还是
-            // 本地源。记住的 HOME_API 只在它归属的订阅（HOME_API_URL）
-            // 与当前配置地址一致时才用；地址变了（真切了订阅，或升级后
-            // 首次打开已切走的订阅）就用新配置第一个可见站；同订阅内
-            // 刷新、重启，归属一致，记住的首页站不受影响。
-            val homeOwner = KV.get(HawkConfig.HOME_API_URL, "")
-            val sh = if (homeOwner.isNotEmpty() && homeOwner == apiUrl) getSource(KV.get(HawkConfig.HOME_API, "")) else null
+            // 1.64：分订阅记首页源（muse 的做法，各订阅各记，切订阅互不干扰）。
+            // 2.00 的单槽 HOME_API/HOME_API_URL 只记一个订阅，切订阅就丢记忆，
+            // 再切回来只能取第一个源（经常是 html 源 emby，直接加载失败）。
+            // 升级后首次用旧单槽值当兜底，之后都走分订阅表。
+            val homeMap = loadHomeSourceMap()
+            val rememberedKey = homeMap[apiUrl]?.takeIf { it.isNotEmpty() }
+                ?: KV.get(HawkConfig.HOME_API, "")
+            val sh = rememberedKey.takeIf { it.isNotEmpty() }?.let { getSource(it) }
             if (sh == null) {
+                DiagLog.log("sub: home restore miss, remembered=$rememberedKey not in list, fallback first=${firstSite?.key}")
                 assert(firstSite != null)
                 setSourceBean(requireNotNull(firstSite) { "first site missing" })
             } else {
                 setSourceBean(sh)
             }
             KV.put(HawkConfig.HOME_API_URL, apiUrl)
+            DiagLog.log("sub: parseJson apiUrl=$apiUrl sites=${sourceBeanList.size} home=${mHomeSource?.key}")
         }
         vipParseFlags = DefaultConfig.safeJsonStringList(infoJson, "flags")
         val parses = ArrayList<ParseBean>()
@@ -828,6 +860,19 @@ class ApiConfig private constructor() {
         warmQueue.warmSearchSpiders(ArrayList(sourceBeanList.values), getHomeSourceBean())
     }
 
+    // 1.55：点源暂停/恢复后台预热。点源时停下并发预热（集中火力先加载点的那个），
+    // 点的源首页加载完（sort 结果到）再恢复，继续并发预热其余源。
+    // resume 会重新触发一轮预热，markWarmed 会跳过已预热的，只补剩下的；重复调用无害。
+    fun pauseSpiderWarming() {
+        warmQueue.setPaused(true)
+    }
+
+    fun resumeSpiderWarming() {
+        if (!warmQueue.isPaused()) return
+        warmQueue.setPaused(false)
+        warmSearchSpiders()
+    }
+
     fun getPyCSP(url: String): Spider {
         return spiderLoader.getPyCSP(url)
     }
@@ -914,6 +959,48 @@ class ApiConfig private constructor() {
     fun setSourceBean(sourceBean: SourceBean) {
         this.mHomeSource = sourceBean
         KV.put(HawkConfig.HOME_API, sourceBean.key)
+        // 1.64：同时记到分订阅表里（归属取当前订阅地址），切订阅不再互相覆盖。
+        val owner = KV.get(HawkConfig.API_URL, "")
+        if (owner.isNotEmpty() && !sourceBean.key.isNullOrEmpty()) {
+            val map = loadHomeSourceMap()
+            if (map[owner] != sourceBean.key) {
+                map[owner] = sourceBean.key!!
+                saveHomeSourceMap(map)
+            }
+        }
+        saveSnapshot()
+    }
+
+    /** 1.64：分订阅首页源记忆表 {订阅地址: 源 key}。 */
+    private fun loadHomeSourceMap(): MutableMap<String, String> {
+        return try {
+            val raw = KV.get(HawkConfig.HOME_API_MAP, "")
+            if (raw.isNullOrEmpty()) mutableMapOf()
+            else gson.fromJson(raw, object : TypeToken<MutableMap<String, String>>() {}.type)
+                ?: mutableMapOf()
+        } catch (_: Throwable) {
+            mutableMapOf()
+        }
+    }
+
+    private fun saveHomeSourceMap(map: Map<String, String>) {
+        try {
+            KV.put(HawkConfig.HOME_API_MAP, gson.toJson(map))
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** 1.64：把当前订阅的源列表 + 首页源写进快照文件（启动/切订阅时先显示快照）。 */
+    fun saveSnapshot() {
+        if (sourceBeanList.isEmpty()) return
+        val apiUrl = KV.get(HawkConfig.API_URL, "")
+        if (apiUrl.isEmpty()) return
+        SourceSnapshot.save(apiUrl, getSwitchSourceBeanList(), mHomeSource?.key ?: "")
+    }
+
+    /** 1.51：把一个源直接放进内存源列表（新导入小程序规则的 [hk] 源立即可切，不等下次配置加载）。 */
+    fun putSourceBean(sourceBean: SourceBean) {
+        sourceBeanList[sourceBean.key] = sourceBean
     }
 
     fun setDefaultParse(parseBean: ParseBean) {
@@ -945,10 +1032,18 @@ class ApiConfig private constructor() {
     }
 
     private fun firstVisibleSite(sites: List<SourceBean>): SourceBean? {
+        // 1.64：兜底先跳过 html 源（csp_WebHome/csp_Nostr 当不了首页源，选了就是加载失败）。
+        for (bean in sites) {
+            if (!bean.isHidden() && !isHtmlSource(bean)) return bean
+        }
         for (bean in sites) {
             if (!bean.isHidden()) return bean
         }
         return if (sites.isEmpty()) null else sites[0]
+    }
+
+    private fun isHtmlSource(bean: SourceBean): Boolean {
+        return bean.api == "csp_WebHome" || bean.api == "csp_Nostr"
     }
 
     fun getSearchSourceBeanList(): List<SourceBean> {

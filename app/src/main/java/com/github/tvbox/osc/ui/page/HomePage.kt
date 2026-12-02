@@ -5,7 +5,9 @@
 
 package com.github.tvbox.osc.ui.page
 
+import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +45,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -85,6 +89,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalConfiguration
@@ -97,6 +102,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.catvod.utils.Prefers
@@ -107,6 +113,7 @@ import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.MovieSort
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.net.SiteSearch
+import com.github.tvbox.osc.ui.activity.BrowserActivity
 import com.github.tvbox.osc.ui.activity.ConfigManageActivity
 import com.github.tvbox.osc.ui.activity.PartitionListActivity
 import com.github.tvbox.osc.ui.activity.SearchActivity
@@ -162,6 +169,8 @@ import com.kyant.capsule.ContinuousCapsule
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -179,6 +188,8 @@ fun HomePage(
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val navStart = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
+    // 2.01：侧边栏在右边时，内容右边也要让出来（之前只让了左边，右边的内容会压到侧边栏上）。
+    val navEnd = contentPadding.calculateEndPadding(LocalLayoutDirection.current)
     val navBottom = contentPadding.calculateBottomPadding()
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val context = LocalContext.current
@@ -208,14 +219,8 @@ fun HomePage(
     val pageLoading by vm.pageLoading.collectAsStateWithLifecycle()
     val sortLoadFailed by vm.sortLoadFailed.collectAsStateWithLifecycle()
     val homeLayoutSetting by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
-    // Landscape is the TV form: the horizontal home layout takes over
-    // regardless of the stored portrait preference; portrait keeps the
-    // user's own setting untouched.
-    val homeLayout = if (isLandscapeOrientation()) {
-        HomeSettings.HomeLayout.Horizontal
-    } else {
-        homeLayoutSetting
-    }
+    // 1.92：横屏不再强制沉浸——横屏也用用户自己选的布局（沉浸/普通/简约都生效）。
+    val homeLayout = homeLayoutSetting
     LaunchedEffect(homeLayout) { vm.onLayoutChanged() }
     LaunchedEffect(vm) {
         vm.pageErrorEvents.collect { msg ->
@@ -246,7 +251,7 @@ fun HomePage(
     val darkTheme = AppThemeState.isDark(isSystemInDarkTheme())
     val backdropContainer by animateColorAsState(
         targetValue = backdropSeed
-            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal }
+            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal || homeLayout == HomeSettings.HomeLayout.Carousel }
             ?.let { Color(HomeBackdrop.surfaceOf(it, darkTheme)) }
             ?: MaterialTheme.colorScheme.surfaceContainer,
         animationSpec = tween(200),
@@ -256,6 +261,7 @@ fun HomePage(
     AppTopBarScaffold(
         collapseEnabled = false,
         topBarStartInset = navStart,
+        topBarEndInset = navEnd,
         topScrimEnabled = homeLayout != HomeSettings.HomeLayout.Horizontal,
         // logtest43: the wallpaper layer lives in MainScreen UNDER
         // this page; the container follows the 透明背景 slider
@@ -412,138 +418,157 @@ fun HomePage(
                 }
             }
             else -> {
-            if (homeLayout == HomeSettings.HomeLayout.Vertical) {
-                HomeGridLayout(
-                    vm = vm,
-                    topPadding = topPad,
-                    contentPadding = contentPadding,
-                    pullState = pullState,
-                    onCardClick = { video -> handleCardClick(vm, video, context) },
-                    onCardLongClick = { video -> vodMenu.show(video) },
-                )
-            } else LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pullToRefresh(
-                        isRefreshing = false,
-                        state = pullState,
-                        onRefresh = { vm.reload() },
-                    ),
-                contentPadding = PaddingValues(
-                    start = 0.dp,
-                    top = 0.dp,
-                    bottom = 88.dp + navBottom,
-                ),
-            ) {
-                item(key = "hero") {
-                    when {
-                        rec.state == HomeViewModel.PartitionState.Ready && rec.videos.isNotEmpty() -> {
-                            HeroSpotlight(
-                                videos = rec.videos.take(HomeViewModel.HERO_VIDEO_COUNT),
-                                backdropColor = backdropContainer,
-                                onBackdropSeed = { argb -> backdropSeed = argb },
-                                onPosterPic = { pic -> backdropPic = pic },
-                                onCardClick = { video -> handleCardClick(vm, video, context) },
-                                fadeToBackdrop = heroBackdropEnabled,
-                            )
-                        }
-                        rec.state == HomeViewModel.PartitionState.Loading -> {
-                            SkeletonBox(
-                                modifier = Modifier
-                                    .fillParentMaxWidth()
-                                    .height(heroSpotlightHeight(screenHeightDp)),
-                            )
-                        }
-                        rec.state == HomeViewModel.PartitionState.Error -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillParentMaxWidth()
-                                    .height(heroSpotlightHeight(screenHeightDp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainer),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                LoadStateBox(
-                                    state = LoadState.Error(),
-                                    emptyText = "",
-                                    errorText = stringResource(R.string.home_load_timeout),
-                                    retryText = stringResource(R.string.common_retry),
-                                    onRetry = { vm.loadHome() },
-                                )
-                            }
-                        }
-                        else -> {
-                            Spacer(modifier = Modifier.height(topPad + 8.dp))
-                        }
-                    }
-                }
-                item(key = "cats") {
-                    HomeCategoryChips(
-                        sorts = sorts,
-                        onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort) },
-                        modifier = Modifier.padding(start = navStart),
-                        onExpandClick = { showCatsSheet = true },
+            // 1.92：六种首页排版（沉浸/普通/简约/轮播/分区/榜单）。
+            when (homeLayout) {
+                HomeSettings.HomeLayout.Vertical, HomeSettings.HomeLayout.Simple -> {
+                    HomeGridLayout(
+                        vm = vm,
+                        topPadding = topPad,
+                        contentPadding = contentPadding,
+                        pullState = pullState,
+                        layout = homeLayout,
+                        onShowCatsSheet = { showCatsSheet = true },
+                        onCardClick = { video -> handleCardClick(vm, video, context) },
+                        onCardLongClick = { video -> vodMenu.show(video) },
                     )
                 }
-                if (rec.state != HomeViewModel.PartitionState.Empty &&
-                    (rec.state == HomeViewModel.PartitionState.Loading ||
-                        rec.videos.size > HomeViewModel.HERO_VIDEO_COUNT)
+                HomeSettings.HomeLayout.Horizontal -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pullToRefresh(
+                            isRefreshing = false,
+                            state = pullState,
+                            onRefresh = { vm.reload() },
+                        ),
+                    contentPadding = PaddingValues(
+                        start = 0.dp,
+                        top = 0.dp,
+                        bottom = 56.dp + navBottom,
+                    ),
                 ) {
-                    item(key = "rec") {
-                        PartitionSection(
-                            title = stringResource(R.string.home_recommend),
-                            state = rec.state,
-                            videos = rec.videos.drop(HomeViewModel.HERO_VIDEO_COUNT),
-                            onLoadMore = {},
-                            onCardClick = { video -> handleCardClick(vm, video, context) },
-                            onCardLongClick = { video -> vodMenu.show(video) },
-                            modifier = Modifier.padding(start = navStart),
+                    item(key = "hero") {
+                        when {
+                            rec.state == HomeViewModel.PartitionState.Ready && rec.videos.isNotEmpty() -> {
+                                HeroSpotlight(
+                                    videos = rec.videos.take(HomeViewModel.HERO_VIDEO_COUNT),
+                                    backdropColor = backdropContainer,
+                                    onBackdropSeed = { argb -> backdropSeed = argb },
+                                    onPosterPic = { pic -> backdropPic = pic },
+                                    onCardClick = { video -> handleCardClick(vm, video, context) },
+                                    fadeToBackdrop = heroBackdropEnabled,
+                                )
+                            }
+                            rec.state == HomeViewModel.PartitionState.Loading -> {
+                                SkeletonBox(
+                                    modifier = Modifier
+                                        .fillParentMaxWidth()
+                                        .height(heroSpotlightHeight(screenHeightDp)),
+                                )
+                            }
+                            rec.state == HomeViewModel.PartitionState.Error -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillParentMaxWidth()
+                                        .height(heroSpotlightHeight(screenHeightDp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LoadStateBox(
+                                        state = LoadState.Error(),
+                                        emptyText = "",
+                                        errorText = stringResource(R.string.home_load_timeout),
+                                        retryText = stringResource(R.string.common_retry),
+                                        onRetry = { vm.loadHome() },
+                                    )
+                                }
+                            }
+                            else -> {
+                                Spacer(modifier = Modifier.height(topPad + 8.dp))
+                            }
+                        }
+                    }
+                    item(key = "cats") {
+                        HomeCategoryChips(
+                            sorts = sorts,
+                            onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort) },
+                            modifier = Modifier.padding(start = navStart, end = navEnd),
+                            onExpandClick = { showCatsSheet = true },
                         )
                     }
-                }
-                if (sortLoadFailed) {
-                    item(key = "sort_error") {
-                        Row(
-                            modifier = Modifier
-                                .fillParentMaxWidth()
-                                .padding(start = navStart)
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.common_load_failed_network),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
+                    if (rec.state != HomeViewModel.PartitionState.Empty &&
+                        (rec.state == HomeViewModel.PartitionState.Loading ||
+                            rec.videos.size > HomeViewModel.HERO_VIDEO_COUNT)
+                    ) {
+                        item(key = "rec") {
+                            PartitionSection(
+                                title = stringResource(R.string.home_recommend),
+                                state = rec.state,
+                                videos = rec.videos.drop(HomeViewModel.HERO_VIDEO_COUNT),
+                                onLoadMore = {},
+                                onCardClick = { video -> handleCardClick(vm, video, context) },
+                                onCardLongClick = { video -> vodMenu.show(video) },
+                                modifier = Modifier.padding(start = navStart, end = navEnd),
                             )
-                            // 3.07 百变控件：分类加载失败重试钮接控件主题，长按调编辑。
-                            // 3.07 第二阶段 C-edit：隐藏后不渲染（设置页可恢复）。
-                            if (!ControlThemeStore.isElementHidden("home_retry_sort")) {
-                                ControlButton(
-                                    buttonId = "home_retry_sort",
-                                    onClick = { vm.retrySort() },
-                                    onLongPress = { ControlEditState.requestEdit("home_retry_sort") },
-                                ) {
-                                    Text(text = stringResource(R.string.common_retry))
+                        }
+                    }
+                    if (sortLoadFailed) {
+                        item(key = "sort_error") {
+                            Row(
+                                modifier = Modifier
+                                    .fillParentMaxWidth()
+                                    .padding(start = navStart, end = navEnd)
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.common_load_failed_network),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                // 3.07 百变控件：分类加载失败重试钮接控件主题，长按调编辑。
+                                // 3.07 第二阶段 C-edit：隐藏后不渲染（设置页可恢复）。
+                                if (!ControlThemeStore.isElementHidden("home_retry_sort")) {
+                                    ControlButton(
+                                        buttonId = "home_retry_sort",
+                                        onClick = { vm.retrySort() },
+                                        onLongPress = { ControlEditState.requestEdit("home_retry_sort") },
+                                    ) {
+                                        Text(text = stringResource(R.string.common_retry))
+                                    }
                                 }
                             }
                         }
                     }
+                    // 3.07 第二阶段 C-edit：分区按设置页存的顺序排（orderedPartitions）。
+                    items(orderedPartitions, key = { it.sort.id.orEmpty() }) { p ->
+                        PartitionSection(
+                            title = p.sort.name ?: "",
+                            state = p.state,
+                            videos = p.videos,
+                            onLoadMore = { vm.loadMorePartition(p) },
+                            onCardClick = { video -> handleCardClick(vm, video, context) },
+                            onCardLongClick = { video -> vodMenu.show(video) },
+                            onOpenAll = {
+                                PartitionListActivity.startForPartition(context, p.sort)
+                            },
+                            onRetry = { vm.retryPartition(p) },
+                            modifier = Modifier.padding(start = navStart, end = navEnd),
+                        )
+                    }
                 }
-                // 3.07 第二阶段 C-edit：分区按设置页存的顺序排（orderedPartitions）。
-                items(orderedPartitions, key = { it.sort.id.orEmpty() }) { p ->
-                    PartitionSection(
-                        title = p.sort.name ?: "",
-                        state = p.state,
-                        videos = p.videos,
-                        onLoadMore = { vm.loadMorePartition(p) },
+                HomeSettings.HomeLayout.Carousel -> {
+                    HomeCarouselLayout(
+                        vm = vm,
+                        topPadding = topPad,
+                        contentPadding = contentPadding,
                         onCardClick = { video -> handleCardClick(vm, video, context) },
                         onCardLongClick = { video -> vodMenu.show(video) },
-                        onOpenAll = {
-                            PartitionListActivity.startForPartition(context, p.sort)
-                        },
-                        onRetry = { vm.retryPartition(p) },
-                        modifier = Modifier.padding(start = navStart),
+                        onShowCatsSheet = { showCatsSheet = true },
+                        // 1.99 轮播跟海报变色（沉浸同款）：当前页海报取 seed → backdropSeed，
+                        // backdropContainer 直接当页面底色。
+                        onBackdropSeed = { argb -> backdropSeed = argb },
                     )
                 }
             }
@@ -642,7 +667,7 @@ private fun handleCardClick(vm: HomeViewModel, video: Movie.Video, context: andr
 }
 
 @Composable
-private fun PartitionSection(
+internal fun PartitionSection(
     title: String,
     state: HomeViewModel.PartitionState,
     videos: List<Movie.Video>,
@@ -770,7 +795,7 @@ private fun PartitionSection(
 }
 
 @Composable
-private fun HomeCategoryChips(
+internal fun HomeCategoryChips(
     sorts: List<MovieSort.SortData>,
     onOpenSort: (MovieSort.SortData) -> Unit,
     modifier: Modifier = Modifier,
@@ -856,15 +881,46 @@ private fun HomeCategorySheet(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(text = "搜索分类...") },
-                leadingIcon = { Icon(imageVector = Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.weight(1f),
-            )
+            // 2.00：搜索框改手写——M3 OutlinedTextField 压到 48dp 会把字上下切掉
+            // （主人报“搜索分类，字显示不全”）；BasicTextField + 圆角描边框，
+            // 字严格垂直居中，高度、字号、提示语都不变。
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(24.dp))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { innerTextField ->
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "搜索分类...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        innerTextField()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
             IconButton(
                 onClick = { onColumnsChange(when (cols) { 3 -> 1; 1 -> 2; else -> 3 }) },
             ) {
@@ -899,8 +955,10 @@ private fun HomeCategorySheet(
                                 text = sort.name ?: "",
                                 onClick = { dismissThen { onOpenSort(sort) } },
                                 modifier = Modifier.weight(1f),
-                                // 1.16：胶囊改小（上下内边距 12→8dp，跟首页那行一样高）。
+                                // 2.00：胶囊字 18sp（主人定）、内边距跟轮播那排胶囊一样
+                                // （横 14dp、竖 8dp）。
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 18.sp, lineHeight = 24.sp),
                                 centerText = cols == 3,
                             )
                         }
@@ -923,6 +981,8 @@ private fun HomeCapsule(
     trailingArrow: Boolean = false,
     fontWeight: FontWeight = FontWeight.Medium,
     centerText: Boolean = false,
+    // 1.92：弹层分类胶囊字改小一号（bodySmall），其他地方默认 bodyMedium 不动。
+    textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
 ) {
     // 3.07 百变控件：分类 chip 接控件主题（kind=CHIP，id=筛选值原文）；
     // combinedClickable 放最外层（点按区含表面内边距），长按调编辑。
@@ -957,7 +1017,7 @@ private fun HomeCapsule(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.bodyMedium,
+            style = textStyle,
             fontWeight = fontWeight,
             // 随心所欲层是深 slate 底，字走胶囊组字体颜色（默认白字，可改）；
             // 总开关关时走原字色（onSurfaceVariant）。
@@ -1006,7 +1066,7 @@ private fun SourcePickerContent(
 
     LaunchedEffect(sources) {
         locationReady = false
-        fileByKey = withContext(Dispatchers.IO) { resolveLocalSourceFiles(sources) }
+        fileByKey = resolveLocalSourceFiles(sources)
         locationReady = true
     }
     LaunchedEffect(blockedFolders) {
@@ -1052,6 +1112,20 @@ private fun SourcePickerContent(
         if (multiSelect) {
             toggleChecked(bean)
         } else {
+            // 1.40：.html 本地源（WebHome）直接在浏览器里打开文件，不走蜘蛛。
+            //   这些是 fm 页（调 window.fm），应用里没有 Nostr 蜘蛛类，走 switchSource
+            //   会进空蜘蛛打不开。csp_Nostr 是 1.40 之前已加进来的旧源，一并认。
+            if (bean.api == "csp_WebHome" || bean.api == "csp_Nostr") {
+                val file = LocalSource.locateSiteFile(bean.api, bean.ext, null)
+                val url = file?.let { Uri.fromFile(it).toString() }
+                val activity = context as? Activity
+                if (!url.isNullOrBlank() && activity != null) {
+                    BrowserActivity.start(activity, url, bean.name ?: "", bean.key ?: "")
+                    dismissAnimated()
+                    return
+                }
+                // 找不到文件就往下走原来的路（会失败，但行为和以前一致）。
+            }
             if (bean.key != currentSource?.key) vm.switchSource(bean)
             dismissAnimated()
         }
@@ -1879,7 +1953,8 @@ private fun siteFileCandidate(raw: String?, baseDir: File?): File? {
 // A panel source counts as a local-source file when the local source feature
 // is on and one of its api/ext/jar fields resolves to a real file inside one
 // of the enabled scan folders. Anything else stays hands-off.
-private fun resolveLocalSourceFiles(sources: List<SourceBean>): Map<String, File> {
+// 1.52 并发：500 个源时逐个做文件判断太慢，改成 10 并发并行解析。
+private suspend fun resolveLocalSourceFiles(sources: List<SourceBean>): Map<String, File> {
     if (!Prefers.getBoolean("local_source_enabled", false)) return emptyMap()
     val settings = try {
         LocalSource.loadSettings()
@@ -1903,20 +1978,36 @@ private fun resolveLocalSourceFiles(sources: List<SourceBean>): Map<String, File
     ).firstNotNullOfOrNull { path ->
         path?.takeIf { it.isNotEmpty() }?.let { File(it).parentFile }
     }
-    val out = LinkedHashMap<String, File>()
-    for (bean in sources) {
-        val key = bean.key.orEmpty()
-        if (key.isEmpty() || out.containsKey(key)) continue
-        for (raw in listOf(bean.ext, bean.api, bean.jar)) {
-            val file = siteFileCandidate(raw, baseDir) ?: continue
-            val canon = canonPathOf(file)
-            if (rootCanons.any { canon == it || canon.startsWith(it + "/") }) {
-                out[key] = file
-                break
+    // 10 并发：IO 线程池限流到 10 路并行做文件判断。
+    val io10 = Dispatchers.IO.limitedParallelism(10)
+    return kotlinx.coroutines.coroutineScope {
+        val deferred = sources.map { bean ->
+            async(io10) {
+                val key = bean.key.orEmpty()
+                if (key.isEmpty()) return@async null
+                for (raw in listOf(bean.ext, bean.api, bean.jar)) {
+                    val file = siteFileCandidate(raw, baseDir) ?: continue
+                    // 1.55：先用纯字符串前缀判断——absolutePath 不碰文件系统，1000/2000 个源
+                    // 也是毫秒级，红框里的源 chip 不用再等逐个 canonicalPath（文件系统调用）。
+                    // 只有字符串对不上时才走 canonicalPath（处理 .. / 软链接等特殊路径）。
+                    val abs = file.absolutePath
+                    if (rootCanons.any { abs == it || abs.startsWith(it + "/") }) {
+                        return@async key to file
+                    }
+                    val canon = canonPathOf(file)
+                    if (rootCanons.any { canon == it || canon.startsWith(it + "/") }) {
+                        return@async key to file
+                    }
+                }
+                null
             }
         }
+        val out = LinkedHashMap<String, File>()
+        for ((key, file) in deferred.awaitAll().filterNotNull()) {
+            if (!out.containsKey(key)) out[key] = file
+        }
+        out
     }
-    return out
 }
 
 private fun scanRootOf(file: File, roots: List<String>): String? {

@@ -50,6 +50,12 @@ import com.github.tvbox.osc.api.loader.WebSourceStore;
 import com.github.tvbox.osc.api.loader.WebSpider;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.ui.custom.WebHomeBridge;
+import com.github.catvod.utils.Json;
+import com.github.tvbox.osc.web.HomeWebController;
+import com.github.tvbox.osc.web.WebHomeChrome;
+import com.github.tvbox.osc.web.WebHomeChromeStartup;
+import com.github.tvbox.osc.web.WebHomeViewport;
+import com.google.gson.JsonObject;
 import com.github.tvbox.osc.ui.custom.WebHomeTemplates;
 import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.VodInfo;
@@ -1436,7 +1442,7 @@ public class BrowserActivity extends BaseActivity {
         "position!=='absolute')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.6||r.height",
         "<window.innerHeight*0.35)return false;var as=el.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){if(is",
         "AdUrl(as[i].href))return true;}var ims=el.querySelectorAll('img');for(var j=0;j<ims.length;j++){var s=ims[j].c",
-        "urrentSrc||ims[j].src||'';if(s&&isAdUrl(s))return true;}return false;}function isBottomBar(el){if(!el||el===do",
+        "urrentSrc||ims[j].src||'';if(s&&isAdUrl(s))return true;}return false;}function __museO_isBottomBar(el){if(!el||el===do",
         "cument.body)return false;if(el.querySelector('.dplayer'))return false;var cs=getComputedStyle(el);if(cs.positi",
         "on!=='fixed'&&cs.position!=='sticky'&&cs.position!=='absolute')return false;var r=el.getBoundingClientRect();i",
         "f(r.width<window.innerWidth*0.4)return false;if(r.bottom<window.innerHeight-2)return false;if(r.top<window.inn",
@@ -1444,7 +1450,7 @@ public class BrowserActivity extends BaseActivity {
         "href))return true;}var ims=el.querySelectorAll('img');for(var j=0;j<ims.length;j++){var s=ims[j].currentSrc||i",
         "ms[j].src||'';if(s&&isAdUrl(s))return true;}var frs=el.querySelectorAll('iframe');for(var k=0;k<frs.length;k++",
         "){var f=frs[k].src||'';if(f&&isAdUrl(f))return true;}if(el.tagName==='IFRAME'){var s2=el.src||'';if(s2&&isAdUr",
-        "l(s2))return true;}return false;}function isBottomAd(el){if(!el||el===document.body)return false;if(isAgeGate(",
+        "l(s2))return true;}return false;}function __museBaOrig(el){if(!el||el===document.body)return false;if(isAgeGate(",
         "el))return false;if(el.querySelector('.dplayer'))return false;var cs=getComputedStyle(el);if(cs.position!=='fi",
         "xed'&&cs.position!=='sticky'&&cs.position!=='absolute')return false;var r=el.getBoundingClientRect();if(r.widt",
         "h<window.innerWidth*0.4)return false;if(r.bottom<window.innerHeight-2)return false;if(r.top<window.innerHeight",
@@ -1473,7 +1479,7 @@ public class BrowserActivity extends BaseActivity {
         "ar a=as[j];if(isAdUrl(a.href)&&a.querySelector('img'))return true;}for(var j2=0;j2<as.length;j2++){var a2=as[j",
         "2];if(foreign(a2.href)){var im2=a2.querySelector('img');if(im2)return true;}}var fbg=cs.backgroundImage||'';if",
         "(fbg.indexOf('url(')>=0){var fbm=fbg.match(/url\\(['\"]?([^'\")]+)['\"]?\\)/);if(fbm&&fbm[1]&&isAdUrl(fbm[1]))retur",
-        "n true;}return false;}function isBottomPornAd(el){if(!el||el===document.body)return false;if(inAgeGate(el))ret",
+        "n true;}return false;}function __museO_isBottomPornAd(el){if(!el||el===document.body)return false;if(inAgeGate(el))ret",
         "urn false;if(isContent(el))return false;var cs=getComputedStyle(el);var r=el.getBoundingClientRect();var isFix",
         "ed=cs.position==='fixed'||cs.position==='sticky'||cs.position==='absolute';if(isFixed){if(r.bottom<window.inne",
         "rHeight-2)return false;if(r.top<window.innerHeight*0.5)return false;}else{if(r.top<window.innerHeight*0.7)retu",
@@ -1493,8 +1499,7 @@ public class BrowserActivity extends BaseActivity {
         "l.getBoundingClientRect();if(r.width<100||r.height<40)return false;var ar=r.width/Math.max(1,r.height);if(r.wi",
         "dth>=300&&r.height>=150&&ar>1.5&&ar<1.9)return false;if(el.hasAttribute&&el.hasAttribute('allowfullscreen')&&r",
         ".width>=300&&r.height>=150)return false;if(isAdUrl(src))return true;if(ar>=3)return true;if(!foreign(src)&&!is",
-        "AdUrl(src))return false;if(ar>=1.0&&ar<=1.4&&r.width>=250&&r.height>=200)return true;return false;}function is",
-        "FixedBottomIframe(el){if(!el||el.tagName!=='IFRAME')return false;if(isAgeGate(el))return false;if(isContent(el",
+        "AdUrl(src))return false;if(ar>=1.0&&ar<=1.4&&r.width>=250&&r.height>=200)return true;return false;}function __museO_isFixedBottomIframe(el){if(!el||el.tagName!=='IFRAME')return false;if(isAgeGate(el))return false;if(isContent(el",
         "))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute'&&cs.position!=='",
         "sticky')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if(r.botto",
         "m<window.innerHeight-2)return false;if(r.top<window.innerHeight*0.5)return false;if(r.height<60||r.height>250)",
@@ -1505,7 +1510,7 @@ public class BrowserActivity extends BaseActivity {
         "c)||isAdUrl(src)))return true;if(!src)return true;if(ar>=3)return true;return false;}\nfunction fixedBottomAdRo",
         "ot(el){if(!el)return null;if(isAgeGate(el))return null;if(inAgeGate(el))return null;var cur=el,depth=0;while(c",
         "ur&&cur!==document.body&&depth<4){if(isFixedBottomAd(cur))return cur;cur=cur.parentElement;depth++;}return nul",
-        "l;}\nfunction isFixedBottomAd(el){if(!el||el===document.body)return false;if(isAgeGate(el))return false;if(isCo",
+        "l;}\nfunction __museFbaOrig(el){if(!el||el===document.body)return false;if(isAgeGate(el))return false;if(isCo",
         "ntent(el))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute'&&cs.posi",
         "tion!=='sticky')return false;var r=el.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if",
         "(r.bottom<window.innerHeight-2)return false;if(r.top<window.innerHeight*0.5)return false;if(r.height<60||r.hei",
@@ -1520,7 +1525,7 @@ public class BrowserActivity extends BaseActivity {
         "elector('img'))hasVisual=true;if(!hasVisual){var bg2=cs.backgroundImage||'';if(bg2.indexOf('url(')>=0)hasVisua",
         "l=true;}if(!hasVisual){var kids=el.querySelectorAll('*');for(var k2=0;k2<kids.length;k2++){var kb=getComputedS",
         "tyle(kids[k2]).backgroundImage||'';if(kb.indexOf('url(')>=0){hasVisual=true;break;}}}if(!hasVisual&&el.querySe",
-        "lector('iframe'))hasVisual=true;if(!hasVisual)return false;return true;}\nfunction isFixedBottomImageAd(el){if(",
+        "lector('iframe'))hasVisual=true;if(!hasVisual)return false;return true;}\nfunction __museO_isFixedBottomImageAd(el){if(",
         "!el||el===document.body)return false;if(isAgeGate(el))return false;if(isChallenge(el))return false;if(isConten",
         "t(el))return false;if(isNavMenu(el))return false;if(el.querySelector&&el.querySelector('video'))return false;v",
         "ar cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute'&&cs.position!=='sticky')return f",
@@ -1530,7 +1535,7 @@ public class BrowserActivity extends BaseActivity {
         "ySelector('img,iframe'))hasVisual=true;if(!hasVisual){var bg=cs.backgroundImage||'';if(bg.indexOf('url(')>=0)h",
         "asVisual=true;}if(!hasVisual){var kids=el.querySelectorAll('*');for(var k=0;k<kids.length;k++){var kb=getCompu",
         "tedStyle(kids[k]).backgroundImage||'';if(kb.indexOf('url(')>=0){hasVisual=true;break;}}}if(!hasVisual)return f",
-                "alse;return true;}\nfunction isFixedBottomBareMedia(el){if(!el||el===document.body)return false;if(el.tagName!=",
+                "alse;return true;}\nfunction __museFbmOrig(el){if(!el||el===document.body)return false;if(el.tagName!=",
                 "='IMG'&&el.tagName!=='VIDEO')return false;if(isAgeGate(el))return false;if(isChallenge(el))return false;if(isC",
                 "ontent(el))return false;if(isNavMenu(el))return false;if(el.closest){try{if(el.closest('.dplayer'))return fals",
                 "e;}catch(e){}}var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='absolute'&&cs.position!=='s",
@@ -1542,7 +1547,7 @@ public class BrowserActivity extends BaseActivity {
                 ")return false;if(c.tagName==='IMG')return fals",
         "e;var hasImg=false;var ch=c.children;for(var i=0;i<ch.length;i++){if(ch[i].tagName==='IMG'){hasImg=true;break;",
         "}}if(!hasImg){var b=getComputedStyle(c).backgroundImage||'';if(b.indexOf('url(')>=0)hasImg=true;}if(!hasImg)re",
-        "turn false;return txt(c).length<=16;}\nfunction isFixedBottomImageCardRow(el){if(!el||el===document.body)return",
+        "turn false;return txt(c).length<=16;}\nfunction __museO_isFixedBottomImageCardRow(el){if(!el||el===document.body)return",
         " false;if(isAgeGate(el)||inAgeGate(el))return false;if(isChallenge(el))return false;if(isContent(el))return fa",
         "lse;if(el.tagName==='NAV')return false;if(el.closest){try{if(el.closest('nav,[role=\"navigation\"]'))return fals",
         "e;}catch(e){}}var isClose=function(n){if(!n||n.nodeType!==1)return false;var t=((n.textContent||'')+(n.value||",
@@ -1598,7 +1603,7 @@ public class BrowserActivity extends BaseActivity {
         "ted)fire(closeEl,'click');}for(j=0;j<likes.length;j++){likes[j].style.display='none';hidden++;}if(likes.length",
         ">0)noteHide('hideSpriteBarGroup',likes[0]);removeSpriteStyle(tagG);var pb=body.style.paddingBottom||'';if(pb){",
         "var n=parseInt(pb,10);if(!isNaN(n)&&Math.abs(n-barH)<=2)body.style.paddingBottom='';}}}catch(e){}return hidden",
-        ";}\nfunction isGenericBottomBanner(el){if(!el||el===document.body)return false;if(isAgeGate(el)",
+        ";}\nfunction __museO_isGenericBottomBanner(el){if(!el||el===document.body)return false;if(isAgeGate(el)",
         ")return false;if(isChallenge(el))return false;if(isContent(el))return false;if(isNavMenu(el))return false;if(e",
         "l.querySelector&&el.querySelector('video'))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&",
         "cs.position!=='absolute'&&cs.position!=='sticky')return false;var r=el.getBoundingClientRect();if(r.width<wind",
@@ -1651,7 +1656,7 @@ public class BrowserActivity extends BaseActivity {
         "ate(a))return false;if(isContent(a))return false;var href=a.getAttribute('href')||'';if(!href)return false;if(",
         "!foreign(href))return false;var im=a.querySelector('img');if(!im)return false;if(txt(a).length>8)return false;",
         "var r=im.getBoundingClientRect();if(r.width<window.innerWidth*0.4)return false;if(r.height<20)return false;ret",
-        "urn true;}\nfunction isFloatAd(el){if(!el||el===document.body)return false;if(isAgeGate(el))return false;if(el.",
+        "urn true;}\nfunction __museO_isFloatAd(el){if(!el||el===document.body)return false;if(isAgeGate(el))return false;if(el.",
         "querySelector('.dplayer'))return false;var cs=getComputedStyle(el);if(cs.position!=='fixed'&&cs.position!=='ab",
         "solute')return false;var r=el.getBoundingClientRect();if(r.width>=window.innerWidth*0.6)return false;if(r.heig",
         "ht>=window.innerHeight*0.4)return false;if(r.width<20||r.height<20)return false;if(r.bottom<window.innerHeight",
@@ -1725,6 +1730,7 @@ public class BrowserActivity extends BaseActivity {
         "ssList&&n.classList.contains('dplayer-pre-countdown'))cd=n;else if(n.querySelector)cd=n.querySelector('.dplaye",
         "r-pre-countdown');if(cd){killPreRollOne(cd);return;}}}});if(document.documentElement)preOb.observe(document.do",
         "cumentElement,{childList:true,subtree:true});setTimeout(function(){try{preOb.disconnect();}catch(e){}},600000)",
+        ";/*1.30 muse v90 unified guard*/function __museUiCtlN(p){if(!p||!p.querySelectorAll)return 0;return p.querySelectorAll('a:not([href]),button,[role=button],[role=slider],input:not([type=hidden]),textarea,select').length;}function __museFixedAnc(el){var n=el?el.parentElement:null;while(n&&n!==document.documentElement){var ps='';try{ps=getComputedStyle(n).position;}catch(e){}if(ps==='fixed'||ps==='sticky')return true;n=n.parentElement;}return false;}function __museTimeTxt(el){return /(^|[^0-9])[0-9]{1,2}:[0-9]{2}([^0-9]|$)/.test(el.textContent||'');}function __musePlayerBox(el){if(!el||!el.querySelector)return false;if(el.tagName==='VIDEO'?el.hasAttribute('controls'):!!el.querySelector('video[controls]'))return true;return __museUiCtlN(el)>=3&&__museTimeTxt(el);}function __museInPlayer(el){var n=el,d=0;while(n&&n!==document.body&&n!==document.documentElement&&d<8){if(__musePlayerBox(n))return true;n=n.parentElement;d++;}return false;}function __museFlowAbs(el){if(!el||el.nodeType!==1)return false;var ps='';try{ps=getComputedStyle(el).position;}catch(e){}return ps==='absolute'&&!__museFixedAnc(el);}function __museFlowPos(el){if(!el||el.nodeType!==1)return false;var n=el,d=0,abs=false;while(n&&n!==document.documentElement){var ps='';try{ps=getComputedStyle(n).position;}catch(e){}if(ps==='fixed'||ps==='sticky')return false;if(ps==='absolute'&&d<=2)abs=true;n=n.parentElement;d++;}return abs;}function __musePlayerAny(el){if(!el||el.nodeType!==1)return false;if(el.tagName==='VIDEO')return true;if(el.querySelector&&el.querySelector('video'))return true;return __museUiCtlN(el)>=3&&__museTimeTxt(el);}function __museKeep(el){try{return __museFlowPos(el)||__musePlayerAny(el)||isNavMenu(el);}catch(e){return false;}}function isFixedBottomAd(el){if(!__museFbaOrig(el))return false;return !__museKeep(el);}function isFixedBottomBareMedia(el){if(!__museFbmOrig(el))return false;if(__museFlowAbs(el)||__museInPlayer(el)||inSameHostLink(el))return false;return true;}function isBottomAd(el){if(!__museBaOrig(el))return false;return !__museKeep(el);}function isFixedBottomIframe(el){if(!__museO_isFixedBottomIframe(el))return false;return !__museKeep(el);}function isBottomBar(el){if(!__museO_isBottomBar(el))return false;return !__museKeep(el);}function isFloatAd(el){if(!__museO_isFloatAd(el))return false;return !__museKeep(el);}function isGenericBottomBanner(el){if(!__museO_isGenericBottomBanner(el))return false;return !__museKeep(el);}function isFixedBottomImageCardRow(el){if(!__museO_isFixedBottomImageCardRow(el))return false;return !__museKeep(el);}function isFixedBottomImageAd(el){if(!__museO_isFixedBottomImageAd(el))return false;return !__museKeep(el);}function isBottomPornAd(el){if(!__museO_isBottomPornAd(el))return false;return !__museKeep(el);}",
         ";})();"
     };
     private static final String CLEAN_JS;
@@ -1989,6 +1995,9 @@ public class BrowserActivity extends BaseActivity {
     private String mSiteKey = "";               // r475：源 key（记活域名用）
     private boolean mWebHomeMode;               // 1.17：当前是否在 HTML 首页模式
     private WebHomeBridge mWebHomeBridge;       // 1.17：HTML 首页的桥（只在模板页挂载）
+    // 1.37 WebHome 移植（B 只搬核心）：鱼壳 fm 桥接控制器（注册 fongmiBridge，window.fm/window.fongmi 走它）。
+    // 与 AVBox 桥接（window.AVBox）共存，名字不同不冲突；只在网页源页面存在。
+    private HomeWebController mFmWebHomeController;
 
     /** 1.17：导入本地模板（系统文件选择器，不限类型；.html 单个导入，.zip 解包全导入，拷进模板目录并切过去）。 */
     private final ActivityResultLauncher<String[]> mTemplateImportLauncher =
@@ -2152,8 +2161,16 @@ public class BrowserActivity extends BaseActivity {
         applySystemBarInsets();
         DebugLogStore.add("browser", "打开 " + home);
         initWebHomeButton();
-        // 1.17：该网页源开了 HTML 首页开关 → 先显示 html 模板（模板里「打开原网页」可回原站）。
-        if (shouldStartWebHome()) {
+        // 1.40：.html 本地源（WebHome）：直接加载文件，同时注册 fm 桥（window.fm 可用），
+        //   不进模板模式（文件本身就是页面）。先把文件地址写进源的 homePageUrl，
+        //   这样 WebHomeTarget.resolve 才能认出它，attach 才注册得上 fongmiBridge。
+        if (isWebHomeHtmlSource()) {
+            SourceBean bean = ApiConfig.get().getSource(mSiteKey);
+            if (bean != null && !TextUtils.isEmpty(home)) bean.setHomePageUrl(home);
+            ensureFmController();
+            if (!TextUtils.isEmpty(home)) binding.browserWeb.loadUrl(home);
+        } else if (shouldStartWebHome()) {
+            // 1.17：该网页源开了 HTML 首页开关 → 先显示 html 模板（模板里「打开原网页」可回原站）。
             enterWebHomeMode();
         } else if (!TextUtils.isEmpty(home) && !isLocalServerUrl(home)) {
             binding.browserWeb.loadUrl(home);
@@ -2172,7 +2189,9 @@ public class BrowserActivity extends BaseActivity {
         try {
             if (!TextUtils.isEmpty(mSiteKey)) {
                 SourceBean bean = ApiConfig.get().getSource(mSiteKey);
-                if (bean != null && "web".equals(bean.getApi())) return bean;
+                // 1.40：.html 本地源也认（csp_WebHome 是 1.40 起的，csp_Nostr 是旧的），
+                //   这样 fm 控制器才能 attach 上它、注册 fongmiBridge。
+                if (bean != null && ("web".equals(bean.getApi()) || "csp_WebHome".equals(bean.getApi()) || "csp_Nostr".equals(bean.getApi()))) return bean;
             }
             if (!TextUtils.isEmpty(homeHost)) {
                 for (String[] item : WebSourceStore.list()) {
@@ -2194,16 +2213,30 @@ public class BrowserActivity extends BaseActivity {
         return webHomeSource() != null;
     }
 
+    // 1.40：当前是不是 .html 本地源（WebHome 文件源）。文件本身就是页面，没有模板可切，
+    //   所以「HTML/网页」按钮不显示；但 fm 桥要注册，见 initView。
+    private boolean isWebHomeHtmlSource() {
+        try {
+            if (TextUtils.isEmpty(mSiteKey)) return false;
+            SourceBean bean = ApiConfig.get().getSource(mSiteKey);
+            return bean != null && ("csp_WebHome".equals(bean.getApi()) || "csp_Nostr".equals(bean.getApi()));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private boolean shouldStartWebHome() {
         SourceBean bean = webHomeSource();
         return bean != null && WebSourceStore.isWebHome(bean.getExt());
     }
 
     private void initWebHomeButton() {
-        binding.browserWebHome.setVisibility(canWebHome() ? View.VISIBLE : View.GONE);
+        binding.browserWebHome.setVisibility(canWebHome() && !isWebHomeHtmlSource() ? View.VISIBLE : View.GONE);
     }
 
     private void toggleWebHome() {
+        // 1.40：.html 文件源本身就是页面，没有模板可切。
+        if (isWebHomeHtmlSource()) return;
         if (mWebHomeMode) exitWebHomeMode();
         else if (canWebHome()) enterWebHomeMode();
     }
@@ -2218,9 +2251,118 @@ public class BrowserActivity extends BaseActivity {
             });
         }
         binding.browserWeb.addJavascriptInterface(mWebHomeBridge, "AVBox");
+        // 1.37：同时建 fm 控制器并 attach 当前源（注册 fongmiBridge，window.fm/window.fongmi 可用；AVBox 模板照常加载不动）。
+        ensureFmController();
         mWebHomeMode = true;
         binding.browserWebHome.setText("网页");
         binding.browserWeb.loadUrl(WebHomeTemplates.urlFor(this, WebHomeTemplates.current(this)));
+    }
+
+    /** 1.37 WebHome 移植（B）：建 fm 控制器并 attach 当前源（attach 里注册 fongmiBridge；没有源就不建）。 */
+    private HomeWebController ensureFmController() {
+        if (mFmWebHomeController != null) return mFmWebHomeController;
+        if (!canWebHome()) return null;
+        try {
+            mFmWebHomeController = new HomeWebController(this, binding.browserWeb, new HomeWebController.Listener() {
+                @Override
+                public void onWebLoading() {
+                }
+
+                @Override
+                public void onWebReady() {
+                }
+
+                @Override
+                public void onWebError() {
+                }
+
+                @Override
+                public void applyDefaultChrome(SourceBean site) {
+                    // 1.37：全屏时按源记忆恢复 chrome（默认未开全屏时控制器不调这里）。
+                    try {
+                        if (mFmWebHomeController == null || site == null) return;
+                        JsonObject chrome = WebHomeChromeStartup.resolve(KV.get(HawkConfig.API_URL, ""), site.getKey(), site);
+                        mFmWebHomeController.setChrome(chrome);
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public void setChrome(JsonObject payload) {
+                    // 1.37：fm 模板的 chrome 模式只控制 AVBox 浏览器工具条显隐。
+                    try {
+                        String mode = WebHomeChrome.normalize(Json.safeString(payload, "mode"), WebHomeChrome.NORMAL);
+                        binding.browserToolbar.setVisibility(WebHomeChrome.hidesNativeChrome(mode) ? View.GONE : View.VISIBLE);
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public void restoreChrome() {
+                    try {
+                        applyDefaultChrome(webHomeSource());
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public void setToolbar(boolean visible) {
+                    try {
+                        binding.browserToolbar.setVisibility(visible ? View.VISIBLE : View.GONE);
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public WebHomeViewport getViewport() {
+                    return WebHomeViewport.EMPTY;
+                }
+
+                @Override
+                public void openVod() {
+                    // 1.37：fm 模板的“视频”入口；AVBox 没有独立视频页，回首页。
+                    startActivity(new Intent(BrowserActivity.this, MainActivity.class));
+                }
+
+                @Override
+                public void openSite() {
+                    // 1.37：fm 模板的“站点”入口；AVBox 源列表在首页，回首页。
+                    startActivity(new Intent(BrowserActivity.this, MainActivity.class));
+                }
+
+                @Override
+                public void openSetting() {
+                    // 1.37：fm 模板的“设置”入口；AVBox 设置在首页，回首页。
+                    startActivity(new Intent(BrowserActivity.this, MainActivity.class));
+                }
+
+                @Override
+                public void onWebConsole(String line) {
+                    try {
+                        android.util.Log.d("FmWebHome", line);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            // 1.37：不导航的绑定——注册 fongmiBridge、配好目标与资源代理（只调 load() 才会导航，AVBox 模板页不走它）。
+            try {
+                mFmWebHomeController.attach(webHomeSource());
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable t) {
+            mFmWebHomeController = null;
+        }
+        return mFmWebHomeController;
+    }
+
+    /** 1.37 WebHome 移植（B）：销毁 fm 控制器（反注册 fongmiBridge）。 */
+    private void destroyFmController() {
+        if (mFmWebHomeController == null) return;
+        try {
+            mFmWebHomeController.destroy();
+        } catch (Throwable ignored) {
+        }
+        mFmWebHomeController = null;
     }
 
     private void exitWebHomeMode() {
@@ -2229,6 +2371,8 @@ public class BrowserActivity extends BaseActivity {
             binding.browserWeb.removeJavascriptInterface("AVBox");
         } catch (Throwable ignored) {
         }
+        // 1.37：退出 WebHome 模式时一起销毁 fm 控制器。
+        destroyFmController();
         binding.browserWebHome.setText("HTML");
         if (!TextUtils.isEmpty(home) && !isLocalServerUrl(home)) binding.browserWeb.loadUrl(home);
     }
@@ -2381,6 +2525,11 @@ public class BrowserActivity extends BaseActivity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request == null ? null : request.getUrl();
                 if (uri == null) return false;
+                // 1.37：fm 控制器先行（远程全局主题只允许同源主框导航；返回 true 表示已拦截）。
+                try {
+                    if (mFmWebHomeController != null && mFmWebHomeController.shouldOverrideUrlLoading(request)) return true;
+                } catch (Throwable ignored) {
+                }
                 if (request.hasGesture()) userGestured = true;
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
                 // 1.22：放行 file（导入的模板是 files 目录下的 file:// 地址；之前一律拦，非 http(s) 全 return true）。
@@ -2443,6 +2592,14 @@ public class BrowserActivity extends BaseActivity {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                // 1.37：fm 控制器先行（GitHub raw 改写与资源代理；返回 null 则走 AVBox 原有逻辑）。
+                try {
+                    if (mFmWebHomeController != null) {
+                        WebResourceResponse fm = mFmWebHomeController.shouldInterceptRequest(request);
+                        if (fm != null) return fm;
+                    }
+                } catch (Throwable ignored) {
+                }
                 String url = request.getUrl().toString();
                 String host = request.getUrl().getHost();
                 // 3.73：广告加载器拦截（muse-build v53/广告加载器/奇优）—— 在 isAd 分支之前，放行开着时
@@ -2537,11 +2694,22 @@ public class BrowserActivity extends BaseActivity {
                     String triggerJs = AiAdRuleStore.buildTriggerJs(pageHost);
                     if (!TextUtils.isEmpty(triggerJs)) view.evaluateJavascript(triggerJs, null);
                 }
+                // 1.37：fm 控制器：新页面开始重置桥会话（远程全局主题主框拦截也在里面）。
+                try {
+                    if (mFmWebHomeController != null) mFmWebHomeController.onPageStarted(view, url);
+                } catch (Throwable ignored) {
+                }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 binding.browserProgress.setVisibility(View.GONE);
+                // 1.37：网页源页面也挂 fm 桥接（模板页 + 源主页浏览都能用 window.fm）；控制器注入 SDK。
+                try {
+                    if (mFmWebHomeController == null && canWebHome()) ensureFmController();
+                    if (mFmWebHomeController != null) mFmWebHomeController.onPageFinished(view, url);
+                } catch (Throwable ignored) {
+                }
                 // 主框完成：当前候选已加载，停掉短超时计时
                 if (url != null && url.equals(view.getUrl())) {
                     candidateFinished = true;
@@ -2731,6 +2899,11 @@ public class BrowserActivity extends BaseActivity {
 
             @Override
             public boolean onConsoleMessage(ConsoleMessage cm) {
+                // 1.37：fm 控制器先收 console（调试日志）；它不处理则走 AVBox 原有逻辑。
+                try {
+                    if (mFmWebHomeController != null && mFmWebHomeController.onConsoleMessage(cm)) return true;
+                } catch (Throwable ignored) {
+                }
                 // r472：接收 FILTER_JS 的 __TXAD__ 清理统计；值变化才记（JS 端 2 秒节流 + 此处去重）
                 try {
                     if (cm != null && cm.message() != null && cm.message().startsWith("__TXAD__")) {
@@ -4290,6 +4463,8 @@ public class BrowserActivity extends BaseActivity {
     protected void onDestroy() {
         try {
             if (mWebHomeBridge != null) mWebHomeBridge.destroy();
+            // 1.37：销毁 fm 控制器（反注册 fongmiBridge）。
+            destroyFmController();
             CookieManager.getInstance().flush();
             if (binding != null) {
                 if (blankRecheck != null) binding.browserWeb.removeCallbacks(blankRecheck);

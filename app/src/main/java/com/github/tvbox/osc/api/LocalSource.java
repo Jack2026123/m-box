@@ -199,8 +199,12 @@ public abstract class LocalSource {
     }
 
     public static String writeGenerated(JsonObject cfg) {
+        return writeGeneratedTo(cfg, outputPath(loadSettings()));
+    }
+
+    // 1.41：写到指定路径（按文件夹生成时每文件夹一份）。内容与已落盘文件完全相同时不重写。
+    public static String writeGeneratedTo(JsonObject cfg, String out) {
         try {
-            String out = outputPath(loadSettings());
             if (TextUtils.isEmpty(out)) {
                 DebugLogStore.add("LocalSource", "未设置扫描目录，无法确定生成位置");
                 return null;
@@ -211,6 +215,13 @@ public abstract class LocalSource {
                 return null;
             }
             File file = new File(out);
+            if (file.isFile()) {
+                try {
+                    String existing = new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                    if (existing.equals(json)) return file.getAbsolutePath();
+                } catch (Throwable ignored) {
+                }
+            }
             File parent = file.getParentFile();
             if (parent != null && !parent.exists() && !parent.mkdirs()) {
                 throw new IllegalStateException("无法创建目录 " + parent);
@@ -227,6 +238,132 @@ public abstract class LocalSource {
         } catch (Throwable th) {
             DebugLogStore.add("LocalSource", "生成失败：" + th + traceOf(th));
             return null;
+        }
+    }
+
+    // 1.41：单次扫描的统计（供按文件夹生成的汇总用；只作展示，不影响文件内容）。
+    public static class ScanStats {
+        public int files, hits, skipped;
+        public long elapsed;
+    }
+
+    public static volatile ScanStats lastScanStats;
+
+    // 1.41：按文件夹生成——每个启用的文件夹各一份自动本地源.json（写进该文件夹），
+    // 订阅里就是几个接口；只勾一个文件夹就只生成一个。
+    // 自定义 output_path 时仍走单文件（显式指定优先）。
+    public static ArrayList<String> generatedPaths() {
+        return generatedPaths(loadSettings());
+    }
+
+    public static ArrayList<String> generatedPaths(JsonObject cfg) {
+        ArrayList<String> out = new ArrayList<>();
+        String configured = getString(cfg, "output_path");
+        if (!TextUtils.isEmpty(configured)) {
+            out.add(new File(configured).getAbsolutePath());
+            return out;
+        }
+        for (String dir : enabledDirs(cfg)) {
+            out.add(new File(dir, "自动本地源.json").getAbsolutePath());
+        }
+        return out;
+    }
+
+    // 生成文件是不是自动本地源.json（任一启用文件夹的，或自定义 output_path）。
+    public static boolean isGeneratedPath(String path) {
+        if (TextUtils.isEmpty(path)) return false;
+        String norm = normalizePath(path);
+        if (TextUtils.isEmpty(norm)) return false;
+        for (String p : generatedPaths()) {
+            if (norm.equals(normalizePath(p))) return true;
+        }
+        return false;
+    }
+
+    // 1.41：生成文件对应的订阅条目名——按文件夹区分（自动本地源-最新 / 自动本地源-海豚湾），
+    // 自定义 output_path 时沿用文件名去 .json 后缀。
+    public static String generatedEntryName(String path) {
+        if (TextUtils.isEmpty(path)) return "自动本地源";
+        String configured = getString(loadSettings(), "output_path");
+        if (!TextUtils.isEmpty(configured) && normalizePath(path).equals(normalizePath(configured))) {
+            return entryNameFromFile(path);
+        }
+        File f = new File(path);
+        File parent = f.getParentFile();
+        String folder = (parent == null) ? "" : parent.getName();
+        if (TextUtils.isEmpty(folder)) return entryNameFromFile(path);
+        return "自动本地源-" + folder;
+    }
+
+    private static String entryNameFromFile(String path) {
+        String name = new File(path).getName();
+        if (name.endsWith(".json")) name = name.substring(0, name.length() - 5);
+        if (TextUtils.isEmpty(name)) name = "自动本地源";
+        return name;
+    }
+
+    // 1.41：单文件增量更新时，改该文件所在文件夹的自动本地源.json（不在任何启用文件夹下返回 ""）。
+    public static String generatedPathForFile(JsonObject cfg, File file) {
+        if (file == null) return "";
+        String canon = canonPath(file.getAbsolutePath());
+        if (TextUtils.isEmpty(canon)) return "";
+        for (String dir : enabledDirs(cfg)) {
+            String dirCanon = canonPath(dir);
+            if (TextUtils.isEmpty(dirCanon)) continue;
+            if (canon.equals(dirCanon) || canon.startsWith(dirCanon + "/")) {
+                return new File(dir, "自动本地源.json").getAbsolutePath();
+            }
+        }
+        return "";
+    }
+
+    // 1.41：按文件夹生成——每个启用的文件夹单独扫一遍、各写一份自动本地源.json 到自己文件夹里。
+    // 只勾一个文件夹就只生成一个；自定义 output_path 时仍走单文件。
+    // 返回写出的文件路径列表（失败的跳过）。汇总写进 local_source_summary。
+    public static ArrayList<String> writeGeneratedPerFolder() {
+        ArrayList<String> written = new ArrayList<>();
+        try {
+            JsonObject settings = loadSettings();
+            String configured = getString(settings, "output_path");
+            if (!TextUtils.isEmpty(configured)) {
+                String path = writeGenerated(buildConfig());
+                if (path != null) written.add(path);
+                return written;
+            }
+            ArrayList<String> dirs = enabledDirs(settings);
+            if (dirs.isEmpty()) {
+                DebugLogStore.add("LocalSource", "未设置扫描目录，无法确定生成位置");
+                return written;
+            }
+            long startAll = System.currentTimeMillis();
+            int totalSites = 0, totalLives = 0, totalFiles = 0, totalHits = 0, totalSkipped = 0;
+            for (int i = 0; i < dirs.size(); i++) {
+                String dir = dirs.get(i);
+                JsonObject cfg = buildConfigForDir(dir, i == 0);
+                if (cfg == null) continue;
+                ScanStats st = lastScanStats;
+                if (st != null) {
+                    totalFiles += st.files;
+                    totalHits += st.hits;
+                    totalSkipped += st.skipped;
+                }
+                if (cfg.has("sites") && cfg.get("sites").isJsonArray()) totalSites += cfg.getAsJsonArray("sites").size();
+                if (cfg.has("lives") && cfg.get("lives").isJsonArray()) totalLives += cfg.getAsJsonArray("lives").size();
+                String out = new File(dir, "自动本地源.json").getAbsolutePath();
+                String path = writeGeneratedTo(cfg, out);
+                if (path != null) written.add(path);
+            }
+            long elapsedAll = System.currentTimeMillis() - startAll;
+            String summary = "站点 " + totalSites + " · 直播 " + totalLives + " · 文件 " + totalFiles
+                    + " · 命中 " + totalHits + " · 跳过 " + totalSkipped + " · " + elapsedAll + "ms"
+                    + " · 生成 " + written.size() + " 个订阅";
+            Prefers.put("local_source_summary", summary);
+            lastSiteCount = totalSites;
+            DebugLogStore.add("LocalSource", "扫描完成：" + summary);
+            return written;
+        } catch (Throwable th) {
+            DebugLogStore.add("LocalSource", "按文件夹生成失败：" + th + traceOf(th));
+            return written;
         }
     }
 
@@ -445,6 +582,21 @@ public abstract class LocalSource {
         requestRefresh();
     }
 
+    // 1.46：spider 按文件夹区分。生成某文件夹的配置时，只用该文件夹里的 jar。
+    // 手动指定的 spider_jar、内置 CONFIG_SPIDER、自动检测，都只在 jar 位于本次
+    // 构建的文件夹里时才用；不在时回落到本文件夹自动检测，没有就返回 ""（不写 spider）。
+    // 这样海豚湾带自己的 jar，最新没有 jar 就不带 spider，不再共用别的文件夹的 jar。
+    public static String spiderJarPathForDirs(ArrayList<String> dirs) {
+        JsonObject cfg = loadSettings();
+        if (cfg.has("spider_jar")) {
+            String manual = getString(cfg, "spider_jar");
+            if (!TextUtils.isEmpty(manual) && isUnderDirs(dirs, normalizePath(manual))) return manual;
+        }
+        String manualDefault = manualSpiderJarPath(cfg);
+        if (!TextUtils.isEmpty(manualDefault) && isUnderDirs(dirs, normalizePath(manualDefault))) return manualDefault;
+        return autoSpiderJarPathForDirs(cfg, dirs);
+    }
+
     public static String spiderJarPath() {
         JsonObject cfg = loadSettings();
         if (cfg.has("spider_jar")) return getString(cfg, "spider_jar");
@@ -475,10 +627,16 @@ public abstract class LocalSource {
     }
 
     public static String autoSpiderJarPath(JsonObject cfg) {
+        return autoSpiderJarPathForDirs(cfg, enabledDirs(cfg));
+    }
+
+    // 1.46：自动检测只扫给定的文件夹（不再扫全部勾选文件夹），
+    // 这样每个文件夹的配置只用自己文件夹里的 jar。
+    public static String autoSpiderJarPathForDirs(JsonObject cfg, ArrayList<String> dirs) {
         ArrayList<String> excluded = stringList(cfg, "excluded_files");
         ArrayList<String> blocked = stringList(cfg, "blocked_dirs");
         LinkedHashSet<String> jars = new LinkedHashSet<>();
-        Iterator<String> it = enabledDirs(cfg).iterator();
+        Iterator<String> it = dirs.iterator();
         while (it.hasNext()) {
             File dir = new File(it.next());
             if (!dir.isDirectory()) continue;
@@ -682,10 +840,13 @@ public abstract class LocalSource {
         }
     }
 
+    // 1.41：单文件兜底/代表路径（第一个启用的文件夹的自动本地源.json）。
+    // 按文件夹生成时每文件夹一份，完整列表见 generatedPaths()；自定义 output_path 优先。
     public static String outputPath(JsonObject cfg) {
         String configured = getString(cfg, "output_path");
         if (!TextUtils.isEmpty(configured)) return configured;
-        ArrayList<String> dirs = stringList(cfg, "scan_dirs");
+        ArrayList<String> dirs = enabledDirs(cfg);
+        if (dirs.isEmpty()) dirs = stringList(cfg, "scan_dirs");
         if (dirs.isEmpty()) return "";
         return new File(dirs.get(0), "自动本地源.json").getAbsolutePath();
     }
@@ -878,6 +1039,8 @@ public abstract class LocalSource {
         return null;
     }
 
+    // 1.41：自动回写也按文件夹生成。cfg 是合并缓存，只作触发信号，不直接落盘；
+    // 每文件夹内容没变时 writeGeneratedTo 会跳过重写（顶替原来的 lastWritten 去重）。
     public static void writeBack(JsonObject cfg, boolean force) {
         if (cfg == null) return;
         if (!force) {
@@ -888,15 +1051,12 @@ public abstract class LocalSource {
                 return;
             }
         }
-        String json = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(cfg);
         synchronized (LOCK) {
-            if (json.equals(lastWritten)) return;
             long now = System.currentTimeMillis();
             if (force || now - lastWriteTime >= 1000) {
                 lastWriteTime = now;
-                lastWritten = json;
-                String path = writeGenerated(cfg);
-                if (path != null) Prefers.put("local_source_file", path);
+                ArrayList<String> paths = writeGeneratedPerFolder();
+                if (!paths.isEmpty()) Prefers.put("local_source_file", paths.get(0));
             }
         }
     }
@@ -950,6 +1110,15 @@ public abstract class LocalSource {
             }
         }
         return null;
+    }
+
+    // 1.35：drpy 引擎路径 —— 就是规则文件同目录的 drpy2.min.js
+    // （用户的 js 文件夹里就有，直接指它；只用 drpy2.min.js，不要 drpy2-fast.min.js）。
+    // 返回相对 rootPath 的 ./ 形式路径。
+    private static String drpyApiFor(File ruleFile, String rootPath) {
+        File dir = ruleFile.getParentFile();
+        if (dir != null) return relativize(new File(dir, "drpy2.min.js"), rootPath);
+        return "./lib/drpy2.min.js";
     }
 
     public static String relativize(File file, String baseDir) {
@@ -1205,6 +1374,26 @@ public abstract class LocalSource {
         int j0 = expandPaths(jsonObject.get("lives"), str2) + expandPaths(jsonObject.get("sites"), str2);
         if (j0 > 0) {
             DebugLogStore.add("LocalSource", "相对路径展开 " + j0 + " 处（基准 " + str2 + "）");
+        }
+        // 1.45：顶层 spider 也可能是相对路径（生成文件里写 "./xxx.jar"，
+        // jar 在输出目录外时写 "file:///storage/..."）。以前只展开 lives/sites，
+        // spider 原样 "./xxx.jar" 交给 SpiderLoader，它当成远程地址去下载，
+        // 必然失败，启动就弹“网络错误 jar load err”。跟 sites 里的 jar 字段
+        // 一样，展开成裸绝对路径（不加 file://），SpiderLoader 认到本地路径
+        // 直接从磁盘加载。
+        JsonElement spiderEl = jsonObject.get("spider");
+        if (spiderEl != null && spiderEl.isJsonPrimitive() && spiderEl.getAsJsonPrimitive().isString()) {
+            String spider = spiderEl.getAsString();
+            if (spider.startsWith("./") || spider.startsWith("../")) {
+                String abs;
+                try {
+                    abs = new File(str2, spider).getCanonicalPath();
+                } catch (Throwable unused) {
+                    abs = new File(str2, spider).getAbsolutePath();
+                }
+                jsonObject.addProperty("spider", abs);
+                DebugLogStore.add("LocalSource", "spider 相对路径展开：" + spider + " -> " + abs);
+            }
         }
     }
 
@@ -1532,13 +1721,26 @@ public abstract class LocalSource {
     }
 
     public static JsonObject buildConfig() {
-    long startTime = System.currentTimeMillis();
-    JsonObject settings = loadSettings();
-    ScanCtx ctx = new ScanCtx(); // new te(2, false)
-    String outDir = outputDir(settings);
+        JsonObject settings = loadSettings();
+        return buildConfigForDirs(enabledDirs(settings), outputDir(settings), true, true, settings);
+    }
 
-    // ---- Stage 1: scan every enabled dir with the recursive scanner B0 ----
-    ArrayList<String> dirs = enabledDirs(settings);
+    // 1.41：只给一个文件夹建配置（outDir 就是该文件夹，相对路径都以它为基准）。
+    // includeGlobal=true 时并入 PINNED/MANUAL 全局站（只让第一个文件夹并入，不重复）。
+    public static JsonObject buildConfigForDir(String dir, boolean includeGlobal) {
+        JsonObject settings = loadSettings();
+        ArrayList<String> dirs = new ArrayList<>();
+        dirs.add(dir);
+        return buildConfigForDirs(dirs, dir, includeGlobal, false, settings);
+    }
+
+    // dirs：要扫描的文件夹；outDir：相对路径基准；includeGlobal：是否并入 PINNED/MANUAL；
+    // writeSummary：是否写 local_source_summary/diagnosis（单文件夹构建不写，由编排汇总）。
+    private static JsonObject buildConfigForDirs(ArrayList<String> dirs, String outDir, boolean includeGlobal, boolean writeSummary, JsonObject settings) {
+    long startTime = System.currentTimeMillis();
+    ScanCtx ctx = new ScanCtx(); // new te(2, false)
+
+    // ---- Stage 1: scan the given dirs with the recursive scanner B0 ----
     for (String dir : dirs) {
         File dirFile = new File(dir);
         if (!dirFile.isDirectory()) {
@@ -1552,11 +1754,12 @@ public abstract class LocalSource {
     }
 
     // ---- Stage 2: collect candidate sites: PINNED + scanned + MANUAL, dedup by key ----
+    // 1.41：PINNED/MANUAL 是全局站，只并入第一个文件夹（includeGlobal），不重复。
     ArrayList<JsonObject> all = new ArrayList<>();
     JsonObject defaults = defaults();
-    collectObjects(all, defaults.get("PINNED_SITES"));
+    if (includeGlobal) collectObjects(all, defaults.get("PINNED_SITES"));
     all.addAll((ArrayList) ctx.e);
-    collectObjects(all, defaults.get("MANUAL_SITES"));
+    if (includeGlobal) collectObjects(all, defaults.get("MANUAL_SITES"));
 
     ArrayList<JsonObject> sites = new ArrayList<>();
     LinkedHashMap<String, JsonObject> byKey = new LinkedHashMap<>();
@@ -1796,7 +1999,9 @@ public abstract class LocalSource {
     }
 
     JsonObject result = new JsonObject();
-    String spider = spiderJarPath();
+    // 1.46：spider 按本次构建的文件夹区分（dirs 就是本次要扫的文件夹），
+    // 不再用全局 spiderJarPath()（它扫全部勾选文件夹、一个 jar 写进每个配置）。
+    String spider = spiderJarPathForDirs(dirs);
     if (!TextUtils.isEmpty(spider)) {
         result.addProperty("spider", relativize(new File(spider), outDir));
         if (isSpiderAuto(spider)) {
@@ -1857,12 +2062,14 @@ public abstract class LocalSource {
     summaryBuilder.append(" · ").append(elapsed).append("ms");
     summaryBuilder.append(ctx.d ? "（已截断）" : "");
     String summary = summaryBuilder.toString();
-    Prefers.put("local_source_summary", summary);
-    lastSiteCount = sites.size();
+    if (writeSummary) {
+        Prefers.put("local_source_summary", summary);
+        lastSiteCount = sites.size();
+    }
 
     ArrayList<String> scanExtensions = stringList(settings, "scan_extensions");
     StringBuilder diagnosisBuilder = new StringBuilder("扫描目录 ");
-    diagnosisBuilder.append(enabledDirs(settings).size());
+    diagnosisBuilder.append(dirs.size());
     diagnosisBuilder.append(" 个 · 文件 ").append(ctx.a);
     diagnosisBuilder.append(" · 命中 ").append(ctx.b);
     diagnosisBuilder.append(" · 目录中实际类型：");
@@ -1884,11 +2091,18 @@ public abstract class LocalSource {
     diagnosisBuilder.append(scanExtensions.isEmpty()
             ? "全部（未勾选）" : TextUtils.join("、", scanExtensions));
     String diagnosis = diagnosisBuilder.toString();
-    Prefers.put("local_source_diagnosis", diagnosis);
+    if (writeSummary) Prefers.put("local_source_diagnosis", diagnosis);
+    // 1.41：记下本次扫描统计，供按文件夹生成的汇总用。
+    ScanStats st = new ScanStats();
+    st.files = ctx.a;
+    st.hits = ctx.b;
+    st.skipped = ctx.c;
+    st.elapsed = elapsed;
+    lastScanStats = st;
 
     DebugLogStore.add("LocalSource", "扫描完成：" + summary);
     DebugLogStore.add("LocalSource", "扫描诊断：" + diagnosis);
-    for (String dir : enabledDirs(settings)) {
+    for (String dir : dirs) {
         DebugLogStore.add("LocalSource", ("扫描目录：" + dir + "（基准 " + outDir + "）"));
     }
     if (!((ArrayList) ctx.j).isEmpty()) {
@@ -2521,7 +2735,7 @@ public abstract class LocalSource {
         String dirName = file.getName();
         boolean xbpq = flagXbpq || containsAny(dirName, Arrays.asList(TAG_XBPQ));
         boolean xyq = flagXyq || containsAny(dirName, Arrays.asList(TAG_XYQ));
-        boolean drpy = flagDrpy || containsAny(dirName, Arrays.asList(TAG_DRPY));
+        boolean drpy = flagDrpy || containsAny(dirName, Arrays.asList(TAG_DRPY)) || "js".equalsIgnoreCase(dirName);
         boolean live = flagLive || "直播文件".equals(dirName);
         boolean jsonDir = flagJson || "json".equalsIgnoreCase(dirName);
         File[] children = file.listFiles();
@@ -2632,7 +2846,7 @@ public abstract class LocalSource {
         }
         boolean xbpq = flagXbpq || containsAny(dirName, Arrays.asList(TAG_XBPQ));
         boolean xyq = flagXyq || containsAny(dirName, Arrays.asList(TAG_XYQ));
-        boolean drpy = flagDrpy || containsAny(dirName, Arrays.asList(TAG_DRPY));
+        boolean drpy = flagDrpy || containsAny(dirName, Arrays.asList(TAG_DRPY)) || "js".equalsIgnoreCase(dirName);
         boolean live = flagLive || "直播文件".equals(dirName);
         boolean jsonDir = flagJson || "json".equalsIgnoreCase(dirName);
         File[] children = file.listFiles();
@@ -2802,9 +3016,10 @@ public abstract class LocalSource {
                 site = newSite(name, "csp_XYQHiker", rel, false, 1);
             } else if (drpy && "js".equals((String) parsed.rawExt)) {
                 String name = displayName(cleanBase, dirDisplay, extI);
-                String api = new File(rootPath, "lib/lib/drpy2-fast.min.js").exists() ? "./lib/lib/drpy2-fast.min.js" : "./lib/drpy2.min.js";
+                // 1.35：文件夹 js（或 JS[Drpy]）里的 js 文件就走 drpy 格式 ——
+                // api=同目录的 drpy2.min.js，ext=规则文件。用户的 js 文件夹里就有 drpy2.min.js，直接指它。
+                String api = drpyApiFor(child, rootPath);
                 site = newSite(name, api, rel, false, 1);
-                site.addProperty("order_num", Integer.valueOf(0));
             } else if ("php".equals((String) parsed.rawExt)) {
                 String api = rel;
                 if (api.startsWith("./")) api = api.substring(2);
@@ -2831,7 +3046,9 @@ public abstract class LocalSource {
                 site = newSite(name, rel, null, true, 0);
             } else if ("html".equals((String) parsed.rawExt)) {
                 String name = displayName(cleanBase, dirDisplay, extI);
-                site = newSite(name, "csp_Nostr", null, true, 0);
+                // 1.40：.html 本地源改走 WebHome（原来是 csp_Nostr，但应用里没有 Nostr 蜘蛛类，
+                //   点源走到空蜘蛛打不开）。ext 传 rel，点源时凭它定位文件直接在浏览器里打开。
+                site = newSite(name, "csp_WebHome", rel, true, 0);
                 site.addProperty("homePage", rel);
             } else {
                 String tag = extI;

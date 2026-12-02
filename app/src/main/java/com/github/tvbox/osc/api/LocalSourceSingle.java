@@ -106,7 +106,10 @@ public class LocalSourceSingle {
         synchronized (LocalSource.LOCK) {
             try {
                 JsonObject cfg = LocalSource.loadSettings();
-                String outPath = LocalSource.outputPath(cfg);
+                // 1.41：单文件增量更新改该文件所在文件夹的自动本地源.json（不在任何启用文件夹下回退到 outputPath）。
+                File anchor = (newFile != null) ? newFile : oldFile;
+                String outPath = LocalSource.generatedPathForFile(cfg, anchor);
+                if (TextUtils.isEmpty(outPath)) outPath = LocalSource.outputPath(cfg);
                 if (TextUtils.isEmpty(outPath)) return false;
                 File generated = new File(outPath);
                 if (!generated.isFile()) return false;
@@ -115,7 +118,8 @@ public class LocalSourceSingle {
                 JsonElement parsed = JsonParser.parseString(text);
                 if (!parsed.isJsonObject()) return false;
                 JsonObject root = parsed.getAsJsonObject();
-                String outDir = LocalSource.outputDir(cfg);
+                String outDir = new File(outPath).getParent();
+                if (TextUtils.isEmpty(outDir)) outDir = LocalSource.outputDir(cfg);
                 String canonOld = oldFile == null ? null : LocalSource.canonPath(oldFile.getAbsolutePath());
                 String canonNew = newFile == null ? null : LocalSource.canonPath(newFile.getAbsolutePath());
                 if (canonOld != null) {
@@ -129,7 +133,7 @@ public class LocalSourceSingle {
                     appendSites(root, result.sites, cfg);
                     appendLives(root, result.lives);
                 }
-                String written = LocalSource.writeGenerated(root);
+                String written = LocalSource.writeGeneratedTo(root, outPath);
                 if (written == null) return false;
                 LocalSource.cache = null;
                 return true;

@@ -488,7 +488,8 @@ private fun TransportButton(
     controlId: String? = null,
 ) {
     // 3.07 第二阶段 C-edit：隐藏后不渲染（3.18 起设置页“已隐藏的元素”恢复卡已删，藏了只能清应用数据回来）。
-    if (controlId != null && ControlThemeStore.isElementHidden(controlId)) return
+    // 1.77：本播放器要藏的（小程序页）也不渲染。
+    if (controlId != null && (ControlThemeStore.isElementHidden(controlId) || controlId in LocalHiddenPlayerControls.current)) return
     Box(
         // 3.07：只套轻量外观（形状裁剪 + slate 淡底 + 强调色描边）；点按仍走
         // Image 上的 playerPressEffect（内层图标区，不缩点按区）。

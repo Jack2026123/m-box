@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.reading
 
 import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.joinAll
@@ -112,15 +113,16 @@ class WebBook(val source: BookSource) {
         element: Any,
         key: String,
         checkRule: String,
+        rule: (String) -> String = source::searchRule,
     ): LegadoBook? {
         val item = s.rule.child(element)
         if (checkRule.isNotBlank()) {
             val check = item.getString(checkRule)
             if (check.isNotBlank() && !check.contains(key)) return null
         }
-        val name = item.getString(source.searchRule("name"))
+        val name = item.getString(rule("name"))
         if (name.isBlank()) return null
-        val bookUrl = item.getString(source.searchRule("bookUrl"), isUrl = true)
+        val bookUrl = item.getString(rule("bookUrl"), isUrl = true)
         if (bookUrl.isBlank()) return null
         return LegadoBook(
             sourceKey = source.sourceKey,
@@ -128,13 +130,49 @@ class WebBook(val source: BookSource) {
             sourceType = source.bookSourceType,
             bookUrl = bookUrl,
             name = name,
-            author = item.getString(source.searchRule("author")),
-            intro = item.getString(source.searchRule("intro")),
-            coverUrl = item.getString(source.searchRule("coverUrl"), isUrl = true),
-            kind = item.getString(source.searchRule("kind")),
-            lastChapter = item.getString(source.searchRule("lastChapter")),
-            wordCount = item.getString(source.searchRule("wordCount")),
+            author = item.getString(rule("author")),
+            intro = item.getString(rule("intro")),
+            coverUrl = item.getString(rule("coverUrl"), isUrl = true),
+            kind = item.getString(rule("kind")),
+            lastChapter = item.getString(rule("lastChapter")),
+            wordCount = item.getString(rule("wordCount")),
         )
+    }
+
+    // ------------------------------------------------------------ explore
+
+    /**
+     * 1.52 发现：按源的 exploreUrl 拉推荐列表，用 ruleExplore 解析，字段
+     * 与 ruleSearch 同名（bookList/name/author/bookUrl/coverUrl/...）。
+     * exploreUrl 若带 "name::url" 前缀或多行，只取第一个 URL。
+     */
+    fun explore(page: Int = 1): List<LegadoBook> {
+        val rawUrl = source.exploreUrl?.trim().orEmpty()
+        if (rawUrl.isBlank()) return emptyList()
+        val firstLine = rawUrl.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() }.orEmpty()
+        val urlText = firstLine.substringAfter("::", firstLine).trim()
+        if (urlText.isBlank()) return emptyList()
+        val s = session(null, source.bookSourceUrl)
+        s.js.page = page
+        val built = AnalyzeUrl.build(s.rule, urlText)
+        val (url, options) = AnalyzeUrl.splitOptions(built)
+        val response = fetcher.execute(url, options)
+        s.rule.setContent(response.body, response.url)
+        s.js.baseUrl = response.url
+        val elements = s.rule.getElements(source.exploreRule("bookList"))
+        val out = ArrayList<LegadoBook>()
+        for (element in elements) {
+            val book = try {
+                readSearchItem(s, element, "", "", source::exploreRule)
+            } catch (e: Throwable) {
+                LegadoLog.fieldError(source, "exploreItem", source.exploreRule("bookList"), e)
+                null
+            }
+            if (book != null) out.add(book)
+        }
+        s.js.close()
+        return out
     }
 
     // ------------------------------------------------------------ book info
@@ -281,6 +319,7 @@ class WebBook(val source: BookSource) {
     // ------------------------------------------------------------ content
 
     fun loadContent(book: LegadoBook, chapter: LegadoChapter): LegadoContent {
+        DiagLog.log("read: loadContent book=${book.bookUrl} source=${source.bookSourceName} chapterUrl=${chapter.url}")
         val contentRule = source.contentRule("content")
         var raw: String
         var pageBody: String? = null
@@ -356,7 +395,9 @@ class WebBook(val source: BookSource) {
                 if (match != null) raw = match.value
             }
         }
-        return classify(book, raw)
+        return classify(book, raw).also {
+            DiagLog.log("read: loadContent ok book=${book.bookUrl} chapterUrl=${chapter.url} rawChars=${raw.length}")
+        }
     }
 
     private fun applyReplaceChain(text: String, chain: String): String {

@@ -2,12 +2,16 @@ package com.github.tvbox.osc.miniapp.engine
 
 import android.content.Context
 import android.util.Log
-import com.whl.quickjs.wrapper.JSArray
-import com.whl.quickjs.wrapper.JSCallFunction
-import com.whl.quickjs.wrapper.JSObject
-import com.whl.quickjs.wrapper.QuickJSContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.mozilla.javascript.BaseFunction
+import org.mozilla.javascript.Context as RhinoContext
+import org.mozilla.javascript.ImporterTopLevel
+import org.mozilla.javascript.NativeJSON
+import org.mozilla.javascript.NativeJavaObject
+import org.mozilla.javascript.Scriptable
+import org.mozilla.javascript.ScriptableObject
+import org.mozilla.javascript.Undefined
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -55,7 +59,7 @@ class MiniAppHost(private val appContext: Context) {
 
         fun jsString(value: Any?): String? {
             return when (value) {
-                null -> null
+                null, Undefined.instance -> null
                 is String -> value
                 is Number, is Boolean -> value.toString()
                 else -> value.toString()
@@ -125,13 +129,16 @@ class MiniAppHost(private val appContext: Context) {
         return raw
     }
 
-    private fun toJsString(ctx: QuickJSContext, value: Any?): String? {
+    // 1.49：Rhino 值转字符串。Scriptable（对象/数组）用 NativeJSON 序列化，
+    // 与 QuickJS 版 ctx.stringify 等价；Undefined 按 null 处理。
+    private fun toJsString(cx: RhinoContext, scope: Scriptable, value: Any?): String? {
         return when (value) {
-            null -> null
+            null, Undefined.instance -> null
             is String -> value
             is Number, is Boolean -> value.toString()
-            is JSObject -> try {
-                ctx.stringify(value)
+            is NativeJavaObject -> value.unwrap()?.toString()
+            is Scriptable -> try {
+                NativeJSON.stringify(cx, scope, value, null, null)?.toString()
             } catch (e: Throwable) {
                 value.toString()
             }
@@ -139,10 +146,10 @@ class MiniAppHost(private val appContext: Context) {
         }
     }
 
-    private fun toJsJson(ctx: QuickJSContext, value: Any?): String? {
-        if (value == null) return null
+    private fun toJsJson(cx: RhinoContext, scope: Scriptable, value: Any?): String? {
+        if (value == null || value === Undefined.instance) return null
         if (value is String) return value
-        return toJsString(ctx, value)
+        return toJsString(cx, scope, value)
     }
 
     private fun parseItems(json: String?): List<MiniAppListItem>? {
@@ -215,8 +222,8 @@ class MiniAppHost(private val appContext: Context) {
         exec.items = items.toMutableList()
     }
 
-    private fun callbackStr(exec: Execution, data: Any?, ctx: QuickJSContext) {
-        val s = toJsString(ctx, data)
+    private fun callbackStr(exec: Execution, data: Any?, cx: RhinoContext, scope: Scriptable) {
+        val s = toJsString(cx, scope, data)
         if (s == null) {
             exec.error = exec.rule.title + "---解析失败！请检查规则"
             return
@@ -224,49 +231,48 @@ class MiniAppHost(private val appContext: Context) {
         exec.strResult = s
     }
 
-    private fun bindHost(ctx: QuickJSContext, exec: Execution) {
-        val global = ctx.getGlobalObject()
+    // 1.49：Rhino 绑定。fn 把 Kotlin lambda 包成 Rhino BaseFunction 挂到 scope 上，
+    // 与 QuickJS 版 JSCallFunction 同款用法；impl 收到的 args 是 Rhino 值
+    //（String / Double / Boolean / NativeObject / NativeArray / Undefined）。
+    private fun bindHost(cx: RhinoContext, scope: Scriptable, exec: Execution) {
         fun fn(name: String, impl: (Array<out Any?>) -> Any?) {
-            ctx.setProperty(
-                global,
-                name,
-                object : JSCallFunction {
-                    override fun call(vararg args: Any?): Any? {
-                        return try {
-                            impl(args)
-                        } catch (e: Throwable) {
-                            Log.d(TAG, "host fn $name failed: $e")
-                            null
-                        }
+            val f = object : BaseFunction() {
+                override fun call(cx: RhinoContext, scope: Scriptable, thisObj: Scriptable, args: Array<Any?>): Any? {
+                    return try {
+                        impl(args)
+                    } catch (e: Throwable) {
+                        Log.d(TAG, "host fn $name failed: $e")
+                        null
                     }
-                },
-            )
+                }
+            }
+            ScriptableObject.putProperty(scope, name, f)
         }
 
         fn("__host_setHomeResult") { args ->
-            val data = toJsJson(ctx, args.getOrNull(0))
+            val data = toJsJson(cx, scope, args.getOrNull(0))
             val type = jsString(args.getOrNull(3)) ?: exec.type
             if (type == "search") callbackSearch(exec, data) else callbackHome(exec, data, false)
             null
         }
         fn("__host_setSearchResult") { args ->
-            val data = toJsJson(ctx, args.getOrNull(0))
+            val data = toJsJson(cx, scope, args.getOrNull(0))
             val type = jsString(args.getOrNull(3)) ?: exec.type
             if (type == "home") callbackHome(exec, data, false) else callbackSearch(exec, data)
             null
         }
         fn("__host_setResult") { args ->
-            val data = toJsJson(ctx, args.getOrNull(0))
+            val data = toJsJson(cx, scope, args.getOrNull(0))
             val type = jsString(args.getOrNull(3)) ?: exec.type
             when (type) {
-                "lastChapter" -> callbackStr(exec, args.getOrNull(0), ctx)
+                "lastChapter" -> callbackStr(exec, args.getOrNull(0), cx, scope)
                 "search" -> callbackSearch(exec, data)
                 else -> callbackHome(exec, data, false)
             }
             null
         }
         fn("__host_setPreResult") { args ->
-            val data = toJsJson(ctx, args.getOrNull(0))
+            val data = toJsJson(cx, scope, args.getOrNull(0))
             val type = jsString(args.getOrNull(3)) ?: exec.type
             if (type == "lastChapter" || type == "search") {
                 null
@@ -276,15 +282,15 @@ class MiniAppHost(private val appContext: Context) {
             }
         }
         fn("__host_setLastChapterResult") { args ->
-            callbackStr(exec, args.getOrNull(0), ctx)
+            callbackStr(exec, args.getOrNull(0), cx, scope)
             null
         }
         fn("__host_setStrResult") { args ->
-            callbackStr(exec, args.getOrNull(0), ctx)
+            callbackStr(exec, args.getOrNull(0), cx, scope)
             null
         }
         fn("__host_setError") { args ->
-            var msg = toJsString(ctx, args.getOrNull(0)) ?: ""
+            var msg = toJsString(cx, scope, args.getOrNull(0)) ?: ""
             if (msg.isBlank() || msg == "{}") {
                 msg = "执行失败：规则报错但未返回有效错误信息（${exec.type}）"
             }
@@ -373,32 +379,32 @@ class MiniAppHost(private val appContext: Context) {
         fn("__host_getResCode") { args -> exec.resCode }
         fn("__host_fetch") { args ->
             val url = jsString(args.getOrNull(0)) ?: ""
-            val options = toJsJson(ctx, args.getOrNull(1))
+            val options = toJsJson(cx, scope, args.getOrNull(1))
             hostFetch(url, options, null, exec)
         }
         fn("__host_request") { args ->
             val url = jsString(args.getOrNull(0)) ?: ""
-            val options = toJsJson(ctx, args.getOrNull(1))
+            val options = toJsJson(cx, scope, args.getOrNull(1))
             hostFetch(url, options, null, exec)
         }
         fn("__host_fetchPC") { args ->
             val url = jsString(args.getOrNull(0)) ?: ""
-            val options = toJsJson(ctx, args.getOrNull(1))
+            val options = toJsJson(cx, scope, args.getOrNull(1))
             hostFetch(url, options, MiniAppUa.PC, exec)
         }
         fn("__host_post") { args ->
             val url = jsString(args.getOrNull(0)) ?: ""
-            val options = toJsJson(ctx, args.getOrNull(1))
+            val options = toJsJson(cx, scope, args.getOrNull(1))
             hostPost(url, options, null, exec)
         }
         fn("__host_postPC") { args ->
             val url = jsString(args.getOrNull(0)) ?: ""
-            val options = toJsJson(ctx, args.getOrNull(1))
+            val options = toJsJson(cx, scope, args.getOrNull(1))
             hostPost(url, options, MiniAppUa.PC, exec)
         }
         fn("__host_postRequest") { args ->
             val url = jsString(args.getOrNull(0)) ?: ""
-            val options = toJsJson(ctx, args.getOrNull(1))
+            val options = toJsJson(cx, scope, args.getOrNull(1))
             hostPost(url, options, null, exec)
         }
         fn("__host_getVar") { args ->
@@ -408,19 +414,19 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_require") { args ->
             val name = jsString(args.getOrNull(0)) ?: ""
-            findRequirePage(exec.rule, name)?.rule ?: ""
+            resolveRequireCode(exec.rule, name)
         }
         fn("__host_putVar") { args ->
             val first = args.getOrNull(0)
             val second = args.getOrNull(1)
             if (second != null) {
                 val key = jsString(first) ?: ""
-                val value = toJsJson(ctx, second) ?: ""
+                val value = toJsJson(cx, scope, second) ?: ""
                 if (key.isNotEmpty()) {
                     synchronized(varMap) { varMap[key] = value }
                 }
             } else if (first != null) {
-                val json = toJsJson(ctx, first)
+                val json = toJsJson(cx, scope, first)
                 if (json != null) {
                     try {
                         val obj = JSONObject(json)
@@ -437,7 +443,7 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_putVar2") { args ->
             val key = jsString(args.getOrNull(0)) ?: ""
-            val value = toJsJson(ctx, args.getOrNull(1)) ?: ""
+            val value = toJsJson(cx, scope, args.getOrNull(1)) ?: ""
             if (key.isNotEmpty()) {
                 synchronized(varMap) { varMap[key] = value }
             }
@@ -456,7 +462,7 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_putMyVar") { args ->
             val key = jsString(args.getOrNull(0)) ?: ""
-            val value = toJsJson(ctx, args.getOrNull(1)) ?: ""
+            val value = toJsJson(cx, scope, args.getOrNull(1)) ?: ""
             val title = MiniAppScript.getRuleTitle(jsString(args.getOrNull(2))) ?: ""
             synchronized(varMap) { varMap["$title@$key"] = value }
             null
@@ -483,7 +489,7 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_setItem") { args ->
             val key = jsString(args.getOrNull(0)) ?: ""
-            val value = toJsJson(ctx, args.getOrNull(1)) ?: ""
+            val value = toJsJson(cx, scope, args.getOrNull(1)) ?: ""
             val title = MiniAppScript.getRuleTitle(jsString(args.getOrNull(2))) ?: ""
             synchronized(varMap) { varMap["$title@$key"] = value }
             null
@@ -496,7 +502,7 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_setPublicItem") { args ->
             val key = jsString(args.getOrNull(0)) ?: ""
-            val value = toJsJson(ctx, args.getOrNull(1)) ?: ""
+            val value = toJsJson(cx, scope, args.getOrNull(1)) ?: ""
             synchronized(varMap) { varMap[key] = value }
             null
         }
@@ -541,9 +547,9 @@ class MiniAppHost(private val appContext: Context) {
             val s = jsString(args.getOrNull(0)) ?: ""
             val bytes = MiniAppText.hexToBytes(s) ?: ByteArray(0)
             try {
-                val arr: JSArray = ctx.createNewJSArray()
+                val arr = cx.newArray(scope, bytes.size)
                 for (i in bytes.indices) {
-                    arr.set((bytes[i].toInt() and 0xFF).toDouble(), i)
+                    arr.put(i, arr, (bytes[i].toInt() and 0xFF).toDouble())
                 }
                 arr
             } catch (e: Throwable) {
@@ -580,11 +586,11 @@ class MiniAppHost(private val appContext: Context) {
             if (url.isNotEmpty()) MiniAppText.getHome(url) ?: "" else MiniAppText.getHome(urlKey) ?: ""
         }
         fn("__host_log") { args ->
-            val msg = toJsString(ctx, args.getOrNull(0)) ?: ""
+            val msg = toJsString(cx, scope, args.getOrNull(0)) ?: ""
             val time = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault())
                 .format(java.util.Date())
             var title = ""
-            val ruleArg = toJsJson(ctx, args.getOrNull(1))
+            val ruleArg = toJsJson(cx, scope, args.getOrNull(1))
             if (!ruleArg.isNullOrEmpty()) {
                 try {
                     title = JSONObject(ruleArg).optString("title")
@@ -603,7 +609,7 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_updateItem") { args ->
             val id = jsString(args.getOrNull(0)) ?: ""
-            val itemJson = toJsJson(ctx, args.getOrNull(1))
+            val itemJson = toJsJson(cx, scope, args.getOrNull(1))
             val items = exec.items ?: return@fn null
             val idx = items.indexOfFirst { it.url == id || it.title == id }
             if (idx >= 0 && itemJson != null) {
@@ -616,7 +622,7 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_addItemAfter") { args ->
             val id = jsString(args.getOrNull(0)) ?: ""
-            val itemJson = toJsJson(ctx, args.getOrNull(1))
+            val itemJson = toJsJson(cx, scope, args.getOrNull(1))
             val items = exec.items ?: return@fn null
             val idx = items.indexOfFirst { it.url == id || it.title == id }
             if (idx >= 0 && itemJson != null) {
@@ -629,7 +635,7 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_addItemBefore") { args ->
             val id = jsString(args.getOrNull(0)) ?: ""
-            val itemJson = toJsJson(ctx, args.getOrNull(1))
+            val itemJson = toJsJson(cx, scope, args.getOrNull(1))
             val items = exec.items ?: return@fn null
             val idx = items.indexOfFirst { it.url == id || it.title == id }
             if (idx >= 0 && itemJson != null) {
@@ -729,11 +735,11 @@ class MiniAppHost(private val appContext: Context) {
         }
         fn("__host_fetchCookie") { args ->
             val url = jsString(args.getOrNull(0)) ?: ""
-            val options = toJsJson(ctx, args.getOrNull(1))
+            val options = toJsJson(cx, scope, args.getOrNull(1))
             MiniAppHttp.fetchCookieHeader(url, optionsHeaders(hostFetchOptions(options)))
         }
         fn("__host_evalLazyRule") { args ->
-            val firstJson = toJsJson(ctx, args.getOrNull(0))
+            val firstJson = toJsJson(cx, scope, args.getOrNull(0))
             val (codeRaw, urlRaw) = if (firstJson != null && firstJson.trimStart().startsWith("{")) {
                 (jsString(args.getOrNull(1)) ?: "") to (jsString(args.getOrNull(2)) ?: "")
             } else {
@@ -756,7 +762,7 @@ class MiniAppHost(private val appContext: Context) {
             null
         }
         fn("__host_setPageParams") { args ->
-            exec.pageParams = toJsJson(ctx, args.getOrNull(0)) ?: ""
+            exec.pageParams = toJsJson(cx, scope, args.getOrNull(0)) ?: ""
             null
         }
         fn("__host_setPagePicUrl") { args ->
@@ -973,6 +979,53 @@ class MiniAppHost(private val appContext: Context) {
         }
     }
 
+    // 1.49：$.require 多源解析（魔影 Hikerurl.js 的 getScript 同款顺序）。
+    // QuickJS 版只查当前规则的子页面，跨规则/网址的模块直接返回空串，是小程序
+    // 老报错的主因之一。解析顺序：①当前规则子页面 ②hiker://page/ ③hiker://files/
+    // 本地文件 ④已安装的其他规则（按标题）⑤http/https 网址 ⑥相对路径。
+    // 返回的是模块源码（prelude 的 $.require 再 eval；Hikerurl.js 的真 require
+    // 则走 request/fileExist/writeFile 等内置函数，不走这里）。
+    private fun resolveRequireCode(rule: MiniAppRule, name: String): String {
+        if (name.isEmpty()) return ""
+        findRequirePage(rule, name)?.rule?.let { if (it.isNotEmpty()) return it }
+        if (name.startsWith("hiker://page/")) {
+            val path = name.removePrefix("hiker://page/").substringBefore('?').substringBefore(';')
+            rule.pageList.firstOrNull { it.path == path }?.rule?.let { if (it.isNotEmpty()) return it }
+        }
+        if (MiniAppFiles.isHikerFilesUrl(name) || name.startsWith("hiker://files")) {
+            val text = MiniAppFiles.readText(appContext, name)
+            if (text.isNotEmpty()) return text
+        }
+        try {
+            val item = com.github.tvbox.osc.miniapp.MiniAppStore.items.value.firstOrNull { it.name == name }
+            if (item != null) {
+                val other = MiniAppRule.fromJson(item.ruleJson)
+                val fr = other?.findRule ?: ""
+                if (fr.isNotEmpty()) return fr
+            }
+        } catch (e: Throwable) {
+        }
+        if (name.startsWith("http://") || name.startsWith("https://")) {
+            try {
+                val body = MiniAppHttp.fetch(url = name, ruleTitle = rule.title).body
+                if (body.isNotEmpty()) return body
+            } catch (e: Throwable) {
+            }
+        }
+        if (name.startsWith("./") || name.startsWith("../")) {
+            try {
+                val base = MiniAppText.getBaseUrl(rule.url) ?: ""
+                val joined = MiniAppText.joinUrl(base, name)
+                if (joined.startsWith("http")) {
+                    val body = MiniAppHttp.fetch(url = joined, ruleTitle = rule.title).body
+                    if (body.isNotEmpty()) return body
+                }
+            } catch (e: Throwable) {
+            }
+        }
+        return ""
+    }
+
     private fun resolvePageModule(url: String, exec: Execution): String {
         return try {
             var path = url.removePrefix("hiker://page/")
@@ -1121,7 +1174,8 @@ class MiniAppHost(private val appContext: Context) {
         strRet("getCryptoJS", "", "__host_getCryptoJS()")
         strRet("registerTask", "param0, param1, param2", "__host_registerTask(param0, param1, param2)")
         s("unRegisterTask", "param0", "return __host_unRegisterTask(param0);")
-        sb.append("var \$ = { exports: {}, require: function(name) {\n")
+        sb.append("var \$ = { exports: {}, cache: {}, require: function(name) {\n")
+        sb.append("  if (\$.cache[name]) return \$.cache[name];\n")
         sb.append("  var code = __host_require(name);\n")
         sb.append("  if (!code) return {};\n")
         sb.append("  if (typeof code !== 'string') return code;\n")
@@ -1133,10 +1187,11 @@ class MiniAppHost(private val appContext: Context) {
         sb.append("  try { eval(code); } catch (e) { try { log('require '+name+' error: '+e); } catch(_e) {} }\n")
         sb.append("  if (\$.exports && \$.exports !== module.exports) module.exports = \$.exports;\n")
         sb.append("  \$.exports = __oldExports;\n")
+        sb.append("  \$.cache[name] = module.exports;\n")
         sb.append("  return module.exports;\n")
         sb.append("} };\n")
         sb.append("var MY_UA = JSON.parse(getUaObject()); var MOBILE_UA = MY_UA.mobileUa; var PC_UA = MY_UA.pcUa;\n")
-        sb.append("var java = { util: { Date: Date }, lang: { String: { format: function(){ var a = Array.prototype.slice.call(arguments); var f = a.shift(); var i = 0; return String(f).replace(/%[sdif%]/g, function(m){ if (m === '%%') return '%'; var v = a[i++]; return v == null ? 'null' : v; }); } } }, text: { SimpleDateFormat: function(p){ this.pattern = p; this.format = function(d){ var dt = (d instanceof Date) ? d : new Date(d); var pad = function(n, l){ var s = String(n); while (s.length < l) s = '0' + s; return s; }; var y = dt.getFullYear(); var out = String(p); out = out.replace(/yyyy/g, String(y)); out = out.replace(/yy/g, pad(y % 100, 2)); out = out.replace(/MM/g, pad(dt.getMonth() + 1, 2)); out = out.replace(/dd/g, pad(dt.getDate(), 2)); out = out.replace(/HH/g, pad(dt.getHours(), 2)); out = out.replace(/mm/g, pad(dt.getMinutes(), 2)); out = out.replace(/ss/g, pad(dt.getSeconds(), 2)); out = out.replace(/SSS/g, pad(dt.getMilliseconds(), 3)); out = out.replace(/M/g, String(dt.getMonth() + 1)); out = out.replace(/d/g, String(dt.getDate())); out = out.replace(/H/g, String(dt.getHours())); out = out.replace(/m/g, String(dt.getMinutes())); out = out.replace(/s/g, String(dt.getSeconds())); return out; }; } } };\n")
+        sb.append("if (typeof javaContext === 'undefined') { var javaContext = {}; }\n")
         return sb.toString()
     }
 
@@ -1157,60 +1212,69 @@ class MiniAppHost(private val appContext: Context) {
         return out.joinToString("\n")
     }
 
+    // 1.49：Rhino 执行。每次执行进一个全新的 Context + scope（与 QuickJS 版
+    // fresh context 同款隔离）；optimizationLevel=-1 是解释模式，Android 上
+    // Rhino 不能生成字节码，必须设；languageVersion=200 是 ES6，与魔影一致。
+    // ImporterTopLevel 提供真正的 java / Packages（规则里的 java.* 直接调
+    // 真 Java 类，不再走 prelude 里那个假 java 壳）。
+    private fun newRhinoContext(): RhinoContext {
+        val cx = RhinoContext.enter()
+        cx.optimizationLevel = -1
+        cx.languageVersion = RhinoContext.VERSION_ES6
+        return cx
+    }
+
+    private fun newRhinoScope(cx: RhinoContext): Scriptable {
+        val scope = cx.initStandardObjects()
+        try {
+            ImporterTopLevel.init(cx, scope, false)
+        } catch (e: Throwable) {
+            Log.d(TAG, "ImporterTopLevel failed: $e")
+        }
+        return scope
+    }
+
     private fun runInFreshContext(exec: Execution, script: String, sync: Boolean, prepared: Boolean): Any? {
         val executor = Executors.newSingleThreadExecutor()
         try {
             val future: Future<Any?> = executor.submit<Any?> {
-                var ctx: QuickJSContext? = null
+                val cx = newRhinoContext()
                 try {
-                    ctx = QuickJSContext.create()
-                    try {
-                        ctx.setMemoryLimit(64 * 1024 * 1024)
-                    } catch (e: Throwable) {
-                    }
-                    try {
-                        ctx.setMaxStackSize(1024 * 1024)
-                    } catch (e: Throwable) {
-                    }
-                    bindHost(ctx, exec)
-                    ctx.evaluate(prelude(), "miniapp_prelude.js")
+                    val scope = newRhinoScope(cx)
+                    bindHost(cx, scope, exec)
+                    cx.evaluateString(scope, prelude(), "miniapp_prelude.js", 1, null)
                     val finalScript = if (prepared) {
                         script
                     } else {
                         MiniAppScript.getReplaceJS(MiniAppScript.appendLineVar(script), sync) ?: script
                     }
                     val rewritten = rewriteHeaderToVar(finalScript)
-                    ctx.evaluate(rewritten, "miniapp_rule.js")
-                } catch (e: Throwable) {
-                    throw e
+                    cx.evaluateString(scope, rewritten, "miniapp_rule.js", 1, null)
                 } finally {
-                    try {
-                        ctx?.destroy()
-                    } catch (e: Throwable) {
-                    }
+                    RhinoContext.exit()
                 }
             }
             return try {
                 future.get(EXEC_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             } catch (e: Throwable) {
                 future.cancel(true)
-                throw RuntimeException("JS execution timeout or interrupted (script ${script.length} chars, limit 30s, memory 64MB): ${e.message}")
+                throw RuntimeException("JS execution timeout or interrupted (script ${script.length} chars, limit 30s): ${e.message}")
             }
         } finally {
             executor.shutdownNow()
         }
     }
 
-    private fun evalResultToString(ctx: QuickJSContext, value: Any?): String {
+    private fun evalResultToString(cx: RhinoContext, scope: Scriptable, value: Any?): String {
         return when (value) {
-            null -> "undefined"
+            null, Undefined.instance -> "undefined"
             is String -> value
-            is JSObject -> try {
-                ctx.stringify(value) ?: "undefined"
+            is Scriptable -> try {
+                NativeJSON.stringify(cx, scope, value, null, null)?.toString() ?: "undefined"
             } catch (e: Throwable) {
                 value.toString()
             }
-            else -> value.toString()
+            else -> RhinoContext.toString(value)
         }
     }
 
@@ -1222,6 +1286,11 @@ class MiniAppHost(private val appContext: Context) {
             runInFreshContext(exec, script, false, false)
         } catch (e: Throwable) {
             if (exec.error == null) exec.error = "运行出错：" + e.toString()
+        }
+        // 1.59：首页“地址解析失败”定位——把完整错误、失败 URL、规则名打进日志，
+        // 才能分清是取数失败（站点拒绝/请求头不对）还是解析失败。
+        if (exec.error != null) {
+            Log.d(TAG, "runHome failed: rule=" + rule.title + " url=" + url + " findRule=" + findRule + " error=" + exec.error)
         }
         return exec
     }
@@ -1322,21 +1391,18 @@ class MiniAppHost(private val appContext: Context) {
         val executor = Executors.newSingleThreadExecutor()
         try {
             val future: Future<String> = executor.submit<String> {
-                var ctx: QuickJSContext? = null
+                val cx = newRhinoContext()
                 try {
-                    ctx = QuickJSContext.create()
-                    bindHost(ctx, exec)
-                    ctx.evaluate(prelude(), "miniapp_prelude.js")
+                    val scope = newRhinoScope(cx)
+                    bindHost(cx, scope, exec)
+                    cx.evaluateString(scope, prelude(), "miniapp_prelude.js", 1, null)
                     val rewritten = rewriteHeaderToVar(script)
-                    val value = ctx.evaluate(rewritten, "miniapp_eval.js")
-                    evalResultToString(ctx, value)
+                    val value = cx.evaluateString(scope, rewritten, "miniapp_eval.js", 1, null)
+                    evalResultToString(cx, scope, value)
                 } catch (e: Throwable) {
                     "error:" + e.message
                 } finally {
-                    try {
-                        ctx?.destroy()
-                    } catch (e: Throwable) {
-                    }
+                    RhinoContext.exit()
                 }
             }
             return try {

@@ -93,6 +93,22 @@ class SourceBean {
 
     fun isWebPlay(): Boolean = webPlay == 1
 
+    // 1.37 WebHome 移植（B 只搬核心）：fm 桥接的 chrome 配置（鱼壳 Site.getWebHomeChrome/getChromeMode 的对应物）。
+    // webHomeChrome 是 JSON 字符串（如 {"mode":"edge","statusBarStyle":"dark"}），chromeMode 是模式（normal/edge/immersive）。
+    var webHomeChrome: String? = null
+        get() = safeString(field)
+        set(value) {
+            field = safeString(value)
+        }
+
+    var chromeMode: String? = null
+        get() = safeString(field)
+        set(value) {
+            field = safeString(value)
+        }
+
+    fun hasHomePage(): Boolean = !homePageUrl.isNullOrEmpty()
+
     private var hide: Int = 0
 
     private var indexs: Int = 0

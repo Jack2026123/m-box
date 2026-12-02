@@ -58,6 +58,8 @@ class RemoteServer(port: Int, context: Context) : NanoHTTPD(port) {
 
     private fun addGetRequestProcess() {
         getRequestList.add(CacheRequestProcess())
+        // 1.37 WebHome 移植（B）：fm 桥接的 /webResource 跨域代理 + /media 状态桩。
+        getRequestList.add(WebHomeResourceProcess())
     }
 
     private fun addPostRequestProcess() {

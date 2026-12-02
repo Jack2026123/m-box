@@ -72,6 +72,9 @@ fun AVBoxBottomSheet(
     headerContent: (@Composable () -> Unit)? = null,
     slideFromEnd: Boolean = false,
     resizable: Boolean = false,
+    // 2.00：顶上那根拖动条（BottomSheetDefaults.DragHandle）——
+    // 主人让筛选弹层里去掉；默认保留，其他弹层不动。
+    showDragHandle: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) = OverlayRequest(
     onDismissRequest = onDismissRequest,
@@ -82,6 +85,7 @@ fun AVBoxBottomSheet(
     headerContent = headerContent,
     variant = if (slideFromEnd) SheetVariant.END else SheetVariant.BOTTOM,
     resizable = resizable,
+    showDragHandle = showDragHandle,
     content = content,
 )
 
@@ -96,6 +100,7 @@ internal fun OverlayRequest(
     variant: SheetVariant = SheetVariant.BOTTOM,
     dismissible: Boolean = true,
     resizable: Boolean = false,
+    showDragHandle: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalSheetHost.current
@@ -110,6 +115,7 @@ internal fun OverlayRequest(
             variant = variant,
             dismissible = dismissible,
             resizable = resizable,
+            showDragHandle = showDragHandle,
             content = content,
         )
     } else {
@@ -118,7 +124,7 @@ internal fun OverlayRequest(
             host.submit(
                 SheetRequest(
                     id, onDismissRequest, modifier, title, containerColor, isScrollable, headerContent, variant,
-                    dismissible, resizable, content,
+                    dismissible, resizable, showDragHandle, content,
                 ),
             )
         }
@@ -211,6 +217,7 @@ internal class SheetRequest(
     val variant: SheetVariant,
     val dismissible: Boolean,
     val resizable: Boolean,
+    val showDragHandle: Boolean,
     val content: @Composable ColumnScope.() -> Unit,
 )
 
@@ -259,6 +266,7 @@ fun SheetHost(state: SheetHostState) {
                 variant = req.variant,
                 dismissible = req.dismissible,
                 resizable = req.resizable,
+                showDragHandle = req.showDragHandle,
                 content = req.content,
             )
         }
@@ -288,6 +296,7 @@ private fun SheetOverlay(
     variant: SheetVariant = SheetVariant.BOTTOM,
     dismissible: Boolean = true,
     resizable: Boolean = false,
+    showDragHandle: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -356,6 +365,7 @@ private fun SheetOverlay(
         isScrollable = isScrollable,
         headerContent = headerContent,
         resizable = resizable,
+        showDragHandle = showDragHandle,
         content = content,
     )
 }
@@ -377,6 +387,7 @@ private fun SheetSurface(
     isScrollable: Boolean = true,
     headerContent: (@Composable () -> Unit)? = null,
     resizable: Boolean = false,
+    showDragHandle: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val centered = variant == SheetVariant.CENTER
@@ -504,7 +515,7 @@ private fun SheetSurface(
                                     },
                                 ),
                             ) {
-                                if (!fromEnd) {
+                                if (!fromEnd && showDragHandle) {
                                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                         BottomSheetDefaults.DragHandle()
                                         if (resizable) {

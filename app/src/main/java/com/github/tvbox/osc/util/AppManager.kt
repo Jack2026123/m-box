@@ -96,6 +96,11 @@ class AppManager private constructor() {
         return null
     }
 
+    /** 1.98：对栈里所有存活页面各做一次 [action]（快照，防遍历中增减）。 */
+    fun forEachActivity(action: (Activity) -> Unit) {
+        activityStack?.toList().orEmpty().forEach(action)
+    }
+
     fun appExit(code: Int) {
         try {
             finishAllActivity()

@@ -10,9 +10,11 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,10 +65,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.paint
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -271,8 +277,6 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
             }
         }
     }
-
-
     val listState = rememberScrollState()
 
     AppTopBarScaffold(
@@ -329,7 +333,7 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                         modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                     )
                     ThemePresetGrid(
-                        selectedId = if (isCustom) ThemePresets.CUSTOM_ID else "",
+                        selectedId = if (isCustom) ThemePresets.currentId() else "",
                         onSelectCustom = {
                             ThemePresets.markCustom()
                         },
@@ -412,7 +416,9 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                 ThemeCard(SettingsCardPosition.MIDDLE) {
                     ThemeModeRow(
                         currentMode = config.mode,
-                        onModeSelected = { AppThemeState.setMode(it) },
+                        onModeSelected = {
+                            AppThemeState.setMode(it)
+                        },
                     )
                 }
                 ThemeCard(SettingsCardPosition.MIDDLE, enabled = isCustom) {
@@ -1026,7 +1032,6 @@ fun ControlThemeSettingsContent(includeFloatBallSwitch: Boolean = false, isFloat
             }
         }
     }
-
     // 3.11 新顺序：全局项在上，五组在下。以下全局项内容与行为一字不动，
     // 只挪顺序与 position；position 重排：整组内容第一张卡 FIRST、
     // 最后一张卡（播放组最后一张）LAST，其余 MIDDLE。
@@ -1813,10 +1818,11 @@ private fun ThemePresetGrid(
     selectedId: String,
     onSelectCustom: () -> Unit,
     onSelectDefault: (() -> Unit)? = null,
+    onSelectPreset: (ThemePreset) -> Unit = { ThemePresets.apply(it) },
     defaultSelected: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    // 3.17：36 套内置主题已删，主题列表只剩默认主题 + 自定义（主题包在下面「主题包」组里照常显示）。
+    // 1.93：七种风格预设已拿掉，只剩默认主题、自定义。
     val items: List<ThemeGridItem> = buildList {
         if (onSelectDefault != null) add(ThemeGridItem.Default)
         add(ThemeGridItem.Custom)
@@ -1828,19 +1834,25 @@ private fun ThemePresetGrid(
                     val label = when (item) {
                         ThemeGridItem.Custom -> "自定义"
                         ThemeGridItem.Default -> "默认主题"
+                        is ThemeGridItem.Preset -> item.preset.name
                     }
                     val selected = when (item) {
                         ThemeGridItem.Custom -> selectedId == ThemePresets.CUSTOM_ID
                         ThemeGridItem.Default -> defaultSelected
+                        is ThemeGridItem.Preset -> selectedId == item.preset.id
                     }
                     ThemePresetChip(
                         label = label,
-                        dotArgb = null,
+                        dotArgb = when (item) {
+                            is ThemeGridItem.Preset -> item.preset.seedArgb
+                            else -> null
+                        },
                         selected = selected,
                         onClick = {
                             when (item) {
                                 ThemeGridItem.Custom -> onSelectCustom()
                                 ThemeGridItem.Default -> onSelectDefault?.invoke()
+                                is ThemeGridItem.Preset -> onSelectPreset(item.preset)
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -1859,6 +1871,7 @@ private fun ThemePresetGrid(
 private sealed interface ThemeGridItem {
     data object Custom : ThemeGridItem
     data object Default : ThemeGridItem
+    data class Preset(val preset: ThemePreset) : ThemeGridItem
 }
 
 @Composable

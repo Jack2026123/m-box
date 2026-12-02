@@ -360,12 +360,28 @@ class MyVideoView : AppPlayerView, DrawHandler.Callback {
 
     override fun resume() {
         super.resume()
-        if (haveDanmu()) danmuView?.resume()
+        if (haveDanmu()) {
+            danmuView?.resume()
+            // 1.34：暂停恢复后弹幕重同步（MarcoMovie）—— 弹幕视图 resume 后若内部时钟卡住会冻结，
+            // 强制 seek 到视频当前进度重启动画；仅当弹幕已启动（danmuClockMs > 0）时做，避免首播闪烁。
+            resyncDanmuAfterResume()
+        }
     }
 
     override fun start() {
         super.start()
-        if (haveDanmu()) danmuView?.resume()
+        if (haveDanmu()) {
+            danmuView?.resume()
+            resyncDanmuAfterResume()
+        }
+    }
+
+    // 1.34：暂停恢复后弹幕重同步 —— 复用 hideAndSeekDanmu 的淡入 seek，强制弹幕回到视频当前进度。
+    private fun resyncDanmuAfterResume() {
+        if (danmuClockMs <= 0) return
+        val pos = try { currentPosition } catch (e: Exception) { return }
+        if (pos < 0) return
+        hideAndSeekDanmu(pos)
     }
 
     override fun pause() {

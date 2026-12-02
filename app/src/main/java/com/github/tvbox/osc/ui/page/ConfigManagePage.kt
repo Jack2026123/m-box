@@ -139,7 +139,9 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     )
     var mode by rememberSaveable { mutableStateOf(ConfigMode.Vod) }
     val hiddenModes by SubscribeVisibility.hiddenModes.collectAsState()
-    val visibleModes = ConfigMode.entries.filterNot { it in hiddenModes }
+    // 1.86：阅读不在配置管理里了（只在底部 📖），Reading 从可见页里去掉；
+    // 存过的 mode 如果是 Reading，displayMode 会回落到第一个可见页。
+    val visibleModes = ConfigMode.entries.filterNot { it in hiddenModes || it == ConfigMode.Reading }
     val displayMode = if (mode in visibleModes) mode else visibleModes.firstOrNull() ?: ConfigMode.Vod
     var addDialogOpen by remember { mutableStateOf(false) }
     var readingAddOpen by remember { mutableStateOf(false) }
@@ -369,12 +371,6 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                         hugContent = true,
                     ),
                     SegmentOption(
-                        label = stringResource(R.string.reading_tab),
-                        value = ConfigMode.Reading,
-                        iconPainter = painterResource(R.drawable.ic_config_reading),
-                        hugContent = true,
-                    ),
-                    SegmentOption(
                         label = stringResource(R.string.miniapp_tab),
                         value = ConfigMode.MiniApp,
                         iconPainter = painterResource(R.drawable.ic_config_miniapp),
@@ -418,9 +414,8 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
             ) { m ->
                 val mIsVod = m == ConfigMode.Vod
                 val mItems = if (mIsVod) vodItems else liveItems
-                if (m == ConfigMode.Reading) {
-                    ReadingConfigPanel(vm = vm)
-                } else if (m == ConfigMode.MiniApp) {
+                // 1.86：阅读页已从配置管理删掉（只在底部 📖），这里不再有 Reading 分支。
+                if (m == ConfigMode.MiniApp) {
                     MiniAppConfigPanel(
                         importDialogOpen = miniAppAddOpen,
                         onImportDialogChange = { miniAppAddOpen = it },
@@ -778,15 +773,6 @@ private fun SubVisibilitySheet(onDismiss: () -> Unit) {
                     onCheckedChange = { SubscribeVisibility.setHidden(ConfigMode.Live, !it) },
                     subtitle = stringResource(R.string.sub_visibility_hint),
                     leadingIconRes = R.drawable.ic_config_live,
-                )
-            }
-            SettingsCard(SettingsCardPosition.MIDDLE) {
-                SettingsSwitchRow(
-                    title = stringResource(R.string.reading_tab),
-                    checked = ConfigMode.Reading !in hiddenModes,
-                    onCheckedChange = { SubscribeVisibility.setHidden(ConfigMode.Reading, !it) },
-                    subtitle = stringResource(R.string.sub_visibility_hint),
-                    leadingIconRes = R.drawable.ic_config_reading,
                 )
             }
             SettingsCard(SettingsCardPosition.MIDDLE) {

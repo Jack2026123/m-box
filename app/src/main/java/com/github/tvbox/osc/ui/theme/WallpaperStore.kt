@@ -8,6 +8,7 @@ import com.github.tvbox.osc.util.AppContextHolder
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.KV
 import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import okhttp3.Request
 import java.io.File
 
@@ -117,6 +118,7 @@ object WallpaperStore {
             video = false
             runCatching { videoTargetFile()?.delete() }
             version++
+            DiagLog.log("wallpaper: apply image ok target=${target.absolutePath}")
             true
         } catch (e: Exception) {
             LOG.d("WallpaperStore", "apply local failed: ${e.message}")
@@ -146,6 +148,7 @@ object WallpaperStore {
                 temp.delete()
             }
             activateVideo()
+            DiagLog.log("wallpaper: apply video ok target=${target.absolutePath}")
             true
         } catch (e: Exception) {
             LOG.d("WallpaperStore", "apply local video failed: ${e.message}")
@@ -167,6 +170,7 @@ object WallpaperStore {
                 source.delete()
             }
             activateVideo()
+            DiagLog.log("wallpaper: apply video file ok source=${source.absolutePath} target=${target.absolutePath}")
             true
         } catch (e: Exception) {
             LOG.d("WallpaperStore", "apply local video file failed: ${e.message}")
@@ -192,6 +196,10 @@ object WallpaperStore {
         runCatching { targetFile()?.delete() }
         runCatching { localSourceFile()?.delete() }
         version++
+        // 1.56：设了动态壁纸就自动开全局透明——默认主题下 globalTransparent
+        // 默认是关的，页面是不透明的，会把底下播着的视频壁纸盖住，看着就像
+        // “不加载”。开透明后视频立刻可见；用户想盖住可在设置里再关掉。
+        EffectsState.setGlobalTransparent(true)
     }
 
     /** 撤掉视频壁纸（图片壁纸不动——设视频时图片已被清空，所以一般就是回到无壁纸）。 */

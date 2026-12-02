@@ -42,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,7 @@ import com.github.tvbox.osc.reading.LegadoBook
 import com.github.tvbox.osc.reading.ReadingStore
 import com.github.tvbox.osc.reading.WebBook
 import com.github.tvbox.osc.ui.activity.ReadingBookActivity
+import com.github.tvbox.osc.ui.activity.ReadingDiscoverActivity
 import com.github.tvbox.osc.ui.activity.ReadingSearchActivity
 import com.github.tvbox.osc.ui.activity.ReadingSourcesActivity
 import com.github.tvbox.osc.ui.components.wallpaperAwareContainerColor
@@ -72,6 +74,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Hands a book to the detail page across activities (in-process). */
 object ReadingNavigator {
@@ -114,108 +117,6 @@ fun ReadingTopBar(title: String, onBack: () -> Unit) {
             text = title,
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-}
-
-// ------------------------------------------------------------ home (shelf)
-
-@Composable
-fun ReadingHomePage(contentPadding: PaddingValues) {
-    val context = LocalContext.current
-    val shelf by ReadingStore.shelf.collectAsState()
-    val activeUrl by ReadingStore.activeUrl.collectAsState()
-    val activeName = ReadingStore.subscriptions.collectAsState().value
-        .firstOrNull { it.url == activeUrl }?.name.orEmpty()
-    var removeTarget by remember { mutableStateOf<ReadingStore.ShelfEntry?>(null) }
-
-    // The status bar stays hidden on reading pages, but the title row
-    // reserves its height anyway so the shelf title sits exactly where
-    // a normal page's top-bar title sits (status height + standard pad).
-    val statusTop = with(androidx.compose.ui.platform.LocalDensity.current) {
-        androidx.compose.foundation.layout.WindowInsets
-            .statusBarsIgnoringVisibility.getTop(this).toDp()
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding)
-            .padding(horizontal = 16.dp),
-    ) {
-        Spacer(Modifier.height(statusTop + 8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = stringResource(R.string.reading_shelf),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.weight(1f),
-            )
-            Button(
-                onClick = { ReadingSearchActivity.start(context) },
-                modifier = Modifier.height(48.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            ) {
-                Text(stringResource(R.string.reading_search))
-            }
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = { ReadingSourcesActivity.start(context) },
-                modifier = Modifier.height(48.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            ) {
-                Text(stringResource(R.string.reading_sources))
-            }
-        }
-        if (activeName.isNotEmpty()) {
-            Text(
-                text = activeName + " · " + stringResource(R.string.reading_exit_mode_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        if (shelf.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.reading_shelf_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(104.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(shelf, key = { it.book.bookKey }) { entry ->
-                    ShelfBookCell(
-                        entry = entry,
-                        onClick = { ReadingNavigator.openBook(context, entry.book) },
-                        onLongClick = { removeTarget = entry },
-                    )
-                }
-            }
-        }
-    }
-
-    removeTarget?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { removeTarget = null },
-            title = { Text(entry.book.name) },
-            text = { Text(stringResource(R.string.reading_remove_shelf)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    ReadingStore.removeFromShelf(entry.book.bookKey)
-                    removeTarget = null
-                }) { Text(stringResource(R.string.common_delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { removeTarget = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
         )
     }
 }
@@ -744,5 +645,87 @@ fun ReadingSourcesScreen(onBack: () -> Unit) {
                 }
             },
         )
+    }
+}
+
+// ------------------------------------------------------------ discover
+
+/**
+ * 1.52 发现页：选一个带 exploreUrl 的源，按它的 exploreUrl 拉推荐列表，
+ * 点书进详情。源用顶部横滑的 FilterChip 切换；只列出有 exploreUrl 的源。
+ */
+@Composable
+fun ReadingDiscoverScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sources = remember { ReadingStore.activeSources().filter { it.exploreUrl != null } }
+    var pickedKey by remember { mutableStateOf(sources.firstOrNull()?.sourceKey.orEmpty()) }
+    var books by remember { mutableStateOf<List<LegadoBook>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var loadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun load(key: String) {
+        val source = sources.firstOrNull { it.sourceKey == key } ?: return
+        loadJob?.cancel()
+        loading = true
+        error = ""
+        books = emptyList()
+        loadJob = scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { WebBook(source).explore(1) }
+            }
+            loading = false
+            result.onSuccess { books = it }
+                .onFailure { error = it.message ?: it.javaClass.simpleName }
+        }
+    }
+
+    LaunchedEffect(pickedKey) {
+        if (pickedKey.isNotEmpty()) load(pickedKey)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ReadingTopBar(stringResource(R.string.reading_discover), onBack)
+        if (sources.isEmpty()) {
+            SearchNote(stringResource(R.string.reading_no_sources))
+            return@Column
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(sources, key = { it.sourceKey }) { source ->
+                FilterChip(
+                    selected = source.sourceKey == pickedKey,
+                    onClick = { pickedKey = source.sourceKey },
+                    label = { Text(source.bookSourceName) },
+                )
+            }
+        }
+        if (loading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (error.isNotBlank()) {
+            SearchNote(stringResource(R.string.reading_load_failed, error))
+        } else if (books.isEmpty()) {
+            SearchNote(stringResource(R.string.reading_no_results))
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(books, key = { it.bookKey }) { book ->
+                    SearchResultRow(book = book) {
+                        ReadingNavigator.openBook(context, book)
+                    }
+                }
+            }
+        }
     }
 }

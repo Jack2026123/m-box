@@ -171,6 +171,20 @@ object BootGuard {
         }
     }
 
+    /**
+     * 1.52：jar 加载成功立刻清零计数，不再等 10 分钟。成功加载说明 jar 没问题，
+     * 不应再累计次数，否则正常重启/切订阅几次攒满 3 次，之后随便一次崩溃就误禁。
+     */
+    @JvmStatic
+    fun resetLoadCount() {
+        try {
+            mainHandler.removeCallbacks(stableReset)
+            KV.put(HawkConfig.BOOT_LOADING_JAR, "")
+            KV.put(HawkConfig.BOOT_LOADING_COUNT, 0L)
+        } catch (ignored: Throwable) {
+        }
+    }
+
     private fun recordCurrentSource() {
         KV.put(HawkConfig.BOOT_VOD_SOURCE, KV.get(HawkConfig.API_URL, ""))
         KV.put(HawkConfig.BOOT_LIVE_SOURCE, KV.get(HawkConfig.LIVE_API_URL, ""))
@@ -186,13 +200,12 @@ object BootGuard {
                 return ""
             }
             val count = KV.get(HawkConfig.BOOT_LOADING_COUNT, 0L)
-            val loadStartElapsed = KV.get(HawkConfig.BOOT_LOAD_START_ELAPSED, 0L)
-            val startupCrash = crashedDuringStartup(crashElapsed, loadStartElapsed)
-            if (!shouldDisable(loading, count, crashElapsed, startupCrash)) {
+            // 1.52：单次启动崩溃不再直接禁，必须累计 3 次失败加载才禁。
+            if (!shouldDisable(loading, count, crashElapsed)) {
                 return ""
             }
             LOG.i("boot-guard: disable looping source attempt=" + count
-                    + " startupCrash=" + startupCrash + " jar=" + loading)
+                    + " jar=" + loading)
             disableRecordedSource()
             KV.put(HawkConfig.BOOT_LOADING_JAR, "")
             KV.put(HawkConfig.BOOT_LOADING_COUNT, 0L)
@@ -205,9 +218,10 @@ object BootGuard {
     }
 
     @JvmStatic
-    fun shouldDisable(jar: String?, count: Long, crashElapsed: Long, startupCrash: Boolean): Boolean {
+    fun shouldDisable(jar: String?, count: Long, crashElapsed: Long): Boolean {
         if (isEmpty(jar) || crashElapsed <= 0) return false
-        return startupCrash || count >= MAX_LOAD_ATTEMPTS
+        // 1.52：必须累计 3 次失败加载才禁；单次崩溃（即使在启动 10 秒内）不再直接禁。
+        return count >= MAX_LOAD_ATTEMPTS
     }
 
     @JvmStatic

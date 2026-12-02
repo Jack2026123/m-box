@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.event.RefreshEvent
@@ -43,6 +44,7 @@ import com.github.tvbox.osc.ui.components.SettingsOptionMenuRow
 import com.github.tvbox.osc.ui.components.SettingsRow
 import com.github.tvbox.osc.ui.components.SettingsSliderRow
 import com.github.tvbox.osc.ui.components.SettingsSwitchRow
+import com.github.tvbox.osc.ui.navbar.NavMetrics
 import com.github.tvbox.osc.ui.components.TopBarActionBox
 import com.github.tvbox.osc.util.AppLanguage
 import com.github.tvbox.osc.util.HawkConfig
@@ -94,13 +96,19 @@ fun PreferenceSettingsScreen(onNavigateBack: () -> Unit, vm: SettingsViewModel =
                         mode = state.screenOrientation,
                         onSelect = { mode ->
                             vm.put(HawkConfig.SCREEN_ORIENTATION, mode)
-                            // Applies to this screen at once; every
-                            // other activity re-reads the policy on
-                            // its next resume.
-                            (context as? com.github.tvbox.osc.base.BaseActivity)
-                                ?.applyOrientationPolicy()
+                            // 1.98：一次横到位——改完把所有存活页面一起转过去，后面
+                            // 那个首页在后台就先转好，返回时已经是横屏了，不用设置页
+                            // 横完首页再横一次。跳过正在结束的页面。
+                            com.github.tvbox.osc.util.AppManager.getInstance().forEachActivity { activity ->
+                                if (activity.isFinishing || activity.isDestroyed) return@forEachActivity
+                                (activity as? com.github.tvbox.osc.base.BaseActivity)
+                                    ?.applyOrientationPolicy()
+                            }
                         },
                     )
+                }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    RailSideRow()
                 }
                 SettingsCard(SettingsCardPosition.LAST) {
                     CollectColumnsRow(
@@ -333,6 +341,36 @@ private fun ScreenOrientationRow(mode: Int, onSelect: (Int) -> Unit) {
         options = options,
         selectedIndex = selectedIndex,
         onSelect = onSelect,
+    )
+}
+
+@Composable
+private fun RailSideRow() {
+    // 1.92：侧边栏位置（左/右/下），默认左边；选“下”时导航走底部栏，项目居中。
+    val side by NavMetrics.railSideFlow.collectAsStateWithLifecycle()
+    val options = listOf("左边", "右边", "下边")
+    val selectedIndex = when (side) {
+        NavMetrics.RailSide.Right -> 1
+        NavMetrics.RailSide.Bottom -> 2
+        NavMetrics.RailSide.Left -> 0
+    }
+    SettingsOptionMenuRow(
+        title = "侧边栏位置",
+        // 1.98：之前误用了屏幕方向的图标（和上面那行一模一样），换成单独的
+        // 侧边栏图标（左边一条竖栏 + 右边内容）。
+        leadingIconRes = R.drawable.ic_pref_rail_side,
+        valueText = options[selectedIndex],
+        options = options,
+        selectedIndex = selectedIndex,
+        onSelect = { idx ->
+            NavMetrics.setRailSide(
+                when (idx) {
+                    1 -> NavMetrics.RailSide.Right
+                    2 -> NavMetrics.RailSide.Bottom
+                    else -> NavMetrics.RailSide.Left
+                },
+            )
+        },
     )
 }
 

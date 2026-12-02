@@ -3,6 +3,8 @@ package com.github.tvbox.osc.reading
 import com.github.tvbox.osc.ui.page.SubscribeSource
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.KV
+import com.github.tvbox.osc.util.LOG
+import com.github.tvbox.osc.util.DiagLog
 import com.github.tvbox.osc.util.MD5
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -132,7 +134,10 @@ object ReadingStore {
         val url = activeUrlFlow.value
         if (url.isEmpty()) return emptyList()
         val disabled = disabledSources()
-        return packSources(url).filter { it.enabled && it.sourceKey !in disabled }
+        val all = packSources(url)
+        val list = all.filter { it.enabled && it.sourceKey !in disabled }
+        DiagLog.log("read: activeSources url=$url total=${all.size} active=${list.size}")
+        return list
     }
 
     fun allActivePackSources(): List<BookSource> {
