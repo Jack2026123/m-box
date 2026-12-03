@@ -42,6 +42,7 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ai.AiAdLearner;
 import com.github.tvbox.osc.api.ai.PublishPageResolver;
 import com.github.tvbox.osc.api.loader.AiAdRuleStore;
+import com.github.tvbox.osc.api.loader.AiAdMarkStore;
 import com.github.tvbox.osc.api.loader.BrowserNovelSpider;
 import com.github.tvbox.osc.api.loader.BrowserPlaySpider;
 import com.github.tvbox.osc.api.loader.RuleConfig;
@@ -419,6 +420,35 @@ public class BrowserActivity extends BaseActivity {
                     + "    }catch(e){}\n"
                     + "  }\n"
                     + "}catch(e){}})()\n";
+
+    /** 3.71：标记模式点击拦截 JS —— 捕获阶段拦住本次点击（不导航、不触发广告），
+     *  算出目标元素的最优选择器（优先 id，其次特征 class，最后 tag+序号），经 console
+     *  __AIMARK__ 回传给 Java；Java 校验通过才记。守卫 __aiMarkGuard 防重复注册；
+     *  __aiMarkOn 为 false 时监听器直接放行，不拦点击。 */
+    private static final String MARK_JS =
+        "(function(){if(window.__aiMarkGuard)return;window.__aiMarkGuard=true;window.__aiMarkOn=true;" +
+        "function bestSel(el){" +
+        "if(!el||el===document.documentElement||el===document.body)return '';" +
+        "if(el.id){try{return '#'+CSS.escape(el.id);}catch(e){return '#'+el.id;}}" +
+        "var cl=(typeof el.className==='string'?el.className:'')||'';" +
+        "var toks=cl.trim().split(/\\s+/).filter(function(t){return t&&!/^(active|show|open|selected|hover|on)$/i.test(t);});" +
+        "for(var i=0;i<toks.length;i++){if(/ad|ads|advert|banner|popup|popunder|sponsor|promotion|guanggao/i.test(toks[i]))return '.'+toks[i];}" +
+        "if(toks.length)return '.'+toks[0];" +
+        "var tag=el.tagName.toLowerCase();" +
+        "var p=el.parentNode;if(!p)return tag;" +
+        "var sibs=p.children;var idx=0,same=0;" +
+        "for(var i=0;i<sibs.length;i++){if(sibs[i].tagName===el.tagName){same++;if(sibs[i]===el)idx=same;}}" +
+        "if(same>1)return tag+':nth-of-type('+idx+')';" +
+        "return tag;}" +
+        "document.addEventListener('click',function(e){" +
+        "if(!window.__aiMarkOn)return;" +
+        "e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();" +
+        "var sel=bestSel(e.target);" +
+        "console.log('__AIMARK__'+JSON.stringify({sel:sel}));" +
+        "},true);})();";
+
+    private static final String MARK_OFF_JS =
+        "(function(){window.__aiMarkOn=false;})();";
 
     /** 3.56：muse-build CLEAN_JS 页面清理（与 AdDomains.java 同源域名表 + 结构清横幅 + 前贴片倒计时，
      *  自带 __museWebClean 一次守卫与 MutationObserver 持续清扫；__museJumpDone 不设，v77 外链清理由 isRealSite() 自判。 */
@@ -2040,6 +2070,7 @@ public class BrowserActivity extends BaseActivity {
     private String jumpRelayHost = null;
     private long jumpChainUntil = 0;
     private boolean aiFixRunning = false;   // 3.68 B：真站进行中（防重复点）
+    private boolean markMode = false;  // 3.71：标记广告模式（开着时点页面元素即标记）
     // Muse v56/v100：Cookie 持久化与空白页延时复核回滚。
     private boolean blankRecovered = false;
     private Runnable blankRecheck;
@@ -2489,6 +2520,8 @@ public class BrowserActivity extends BaseActivity {
         });
         binding.browserAiProcess.setOnClickListener(v -> onAiProcessToggle());
         binding.browserAiPass.setOnClickListener(v -> onAiPassToggle());
+        binding.browserAiMark.setOnClickListener(v -> onAiMarkToggle());
+        binding.browserAiMark.setOnLongClickListener(v -> { showMarkedList(); return true; });
         binding.browserAiFix.setOnClickListener(v -> onAiFix());
         binding.browserPlay.setOnClickListener(v -> playNative());
         refreshAiProcessTint();   // 3.68 C：开关初态按入口站 host 读（默认关）
@@ -2543,6 +2576,12 @@ public class BrowserActivity extends BaseActivity {
                 // Muse v107：同站 /pop 也会把单窗口 WebView 的片页劫成空白弹窗页。
                 if (isPopunderPath(uri.getPath())) {
                     DebugLogStore.add("browser", "拦截弹窗路径 " + uri.getPath());
+                    return true;
+                }
+                // 3.70：广告点击链接（muse-build 2026-12-03 hsck，原样）——/a?akey=&wkey=&aid=&wid=
+                // 主框跳转一律不放行。放在弹窗路径之后、跨站跳转逻辑之前。
+                if (isAdClickUrl(url)) {
+                    DebugLogStore.add("browser", "拦截广告点击链接（主框） " + url);
                     return true;
                 }
                 String currentHost = hostOf(view.getUrl());
@@ -2733,6 +2772,11 @@ public class BrowserActivity extends BaseActivity {
                         String siteJs = AiAdRuleStore.buildSiteJs(pageHost);
                         if (!TextUtils.isEmpty(siteJs)) view.evaluateJavascript(siteJs, null);
                     }
+                    // 3.71：本站已标记选择器（AI 记录开关关着时也生效；标记不依赖记录开关）。
+                    String marksJs = AiAdMarkStore.buildMarksJs(pageHost);
+                    if (!TextUtils.isEmpty(marksJs)) view.evaluateJavascript(marksJs, null);
+                    // 3.71：标记模式开着时，翻页/重载后重新挂点击拦截。
+                    if (markMode) view.evaluateJavascript(MARK_JS, null);
                 } else {
                     // 3.73：不注 CLEAN_JS 的分支（放行开着、非主框等）当场显示，别让页面一直藏着。
                     if (customView == null) view.setVisibility(View.VISIBLE);
@@ -2912,6 +2956,14 @@ public class BrowserActivity extends BaseActivity {
                             lastAdStat = stat;
                             DebugLogStore.add("browser", "JS清理统计 " + stat);
                         }
+                    }
+                } catch (Throwable ignored) {
+                }
+                // 3.71：接收标记模式的 __AIMARK__ 回传（选择器 JSON），处理完即消费。
+                try {
+                    if (cm != null && cm.message() != null && cm.message().startsWith("__AIMARK__")) {
+                        onMarkPicked(cm.message().substring(9));
+                        return true;
                     }
                 } catch (Throwable ignored) {
                 }
@@ -3633,6 +3685,114 @@ public class BrowserActivity extends BaseActivity {
         binding.browserAiProcess.setColorFilter(color);
     }
 
+    /** 3.71：标记广告开关 —— 开：进标记模式，点页面元素即标记；关：退出标记模式。
+     *  标记模式只拦本次点击（不导航、不触发广告），选择器经 AiAdRuleStore.isPlayerSelector
+     *  校验后才记；记下的选择器同步写进本站 AI 规则 selectors，下次打开本站自动去掉。 */
+    private void onAiMarkToggle() {
+        String host = TextUtils.isEmpty(pageHost) ? homeHost : pageHost;
+        if (TextUtils.isEmpty(host)) {
+            Notify.show("当前页未知站点");
+            return;
+        }
+        markMode = !markMode;
+        refreshAiMarkTint();
+        if (markMode) {
+            if (binding.browserWeb != null) binding.browserWeb.evaluateJavascript(MARK_JS, null);
+            Notify.show("标记模式已开：点一下要去掉的广告");
+            DebugLogStore.add("browser", "标记模式已开 " + host);
+        } else {
+            if (binding.browserWeb != null) binding.browserWeb.evaluateJavascript(MARK_OFF_JS, null);
+            Notify.show("标记模式已关");
+            DebugLogStore.add("browser", "标记模式已关 " + host);
+        }
+    }
+
+    /** 3.71：标记开关 tint —— 同记录开关口径，开着切主题主色，关着回默认前景色。 */
+    private void refreshAiMarkTint() {
+        if (binding == null) return;
+        int color = markMode ? themeColor(R.attr.colorPrimary, 0xFF6200EE) : ViewTheme.INSTANCE.onSurfaceArgb(this);
+        binding.browserAiMark.setColorFilter(color);
+    }
+
+    /** 3.71：标记模式点选回传 —— 校验选择器，记 MarkStore + 同步 AI 规则 + 当场藏掉。 */
+    private void onMarkPicked(String json) {
+        if (!markMode) return;
+        String host = TextUtils.isEmpty(pageHost) ? homeHost : pageHost;
+        if (TextUtils.isEmpty(host)) return;
+        String selector = "";
+        try {
+            selector = new JSONObject(json).optString("sel", "").trim();
+        } catch (Throwable ignored) {
+        }
+        if (TextUtils.isEmpty(selector)) {
+            Notify.show("选不到合适的选择器，换个位置点一点");
+            return;
+        }
+        if (AiAdRuleStore.isPlayerSelector(selector)) {
+            Notify.show("这个不能标记（可能是播放器或正文）");
+            DebugLogStore.add("browser", "标记被拦 " + host + " " + selector);
+            return;
+        }
+        String pageUrl = binding.browserWeb == null ? "" : String.valueOf(binding.browserWeb.getUrl());
+        if (!AiAdMarkStore.mark(host, selector, pageUrl)) {
+            Notify.show("标记失败（选择器无效）");
+            return;
+        }
+        // 当场藏掉：同 AiAdRuleStore.buildSiteJs 的 hide 写法。
+        if (binding.browserWeb != null) {
+            String selJs = JSONObject.quote(selector);
+            binding.browserWeb.evaluateJavascript(
+                "(function(){try{var els=document.querySelectorAll(" + selJs + ");" +
+                "for(var i=0;i<els.length;i++){try{els[i].style.display='none';els[i].remove();}catch(e){}}" +
+                "}catch(e){}})();", null);
+        }
+        // 同步进本站 AI 规则 selectors，下次打开本站自动去掉（规则满了只记标记，不写规则）。
+        boolean synced = AiAdRuleStore.addSelector(host, selector);
+        DebugLogStore.add("browser", "已标记 " + host + " " + selector + (synced ? "（已同步规则）" : "（规则已满，仅记标记）"));
+        Notify.show(synced ? "已标记，下次打开这个站会自动去掉" : "已标记（规则已满，只记在标记列表里）");
+    }
+
+    /** 3.71：已标记列表（长按标记开关打开）—— 按站列出标记的选择器 + 时间；
+     *  点一条删一条（同时从 AI 规则 selectors 里移除），清空按钮清本站全部。 */
+    private void showMarkedList() {
+        String host = TextUtils.isEmpty(pageHost) ? homeHost : pageHost;
+        if (TextUtils.isEmpty(host)) {
+            Notify.show("当前页未知站点");
+            return;
+        }
+        java.util.List<AiAdMarkStore.Mark> marks = AiAdMarkStore.getMarks(host);
+        if (marks.isEmpty()) {
+            Notify.show("还没有标记");
+            return;
+        }
+        String[] items = new String[marks.size()];
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault());
+        for (int i = 0; i < marks.size(); i++) {
+            AiAdMarkStore.Mark m = marks.get(i);
+            String when = m.getMarkedAt() > 0 ? fmt.format(new java.util.Date(m.getMarkedAt())) : "";
+            items[i] = m.getSelector() + "  ·  " + when;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("已标记（" + host + "）")
+            .setItems(items, (dialog, which) -> {
+                AiAdMarkStore.Mark m = marks.get(which);
+                AiAdMarkStore.unmark(host, m.getSelector());
+                AiAdRuleStore.removeSelector(host, m.getSelector());
+                DebugLogStore.add("browser", "删除标记 " + host + " " + m.getSelector());
+                Notify.show("已删除标记");
+                if (binding != null && binding.browserWeb != null) binding.browserWeb.reload();
+            })
+            .setNeutralButton("清空本站", (dialog, which) -> {
+                for (AiAdMarkStore.Mark m : marks) AiAdRuleStore.removeSelector(host, m.getSelector());
+                AiAdMarkStore.clearHost(host);
+                DebugLogStore.add("browser", "清空标记 " + host);
+                Notify.show("已清空本站标记");
+                if (binding != null && binding.browserWeb != null) binding.browserWeb.reload();
+            })
+            .setNegativeButton("关闭", null)
+            .show();
+    }
+
     /** 3.70：顶栏「放行」开关 —— 开：本站当普通浏览器用（静态拦截 + FILTER_JS + CLEAN_JS /
      *  记录规则全跳过），关：恢复原来拦截；规则本身不删，放行关掉即恢复生效。
      *  与记录开关互不干扰：放行开着时记录开关仍可点、仍可学习（学习走离屏 WebView，本来就全放行）。 */
@@ -4150,6 +4310,12 @@ public class BrowserActivity extends BaseActivity {
         // r473：本站豁免——灰产 TLD 表（.sbs 等）会命中站点自身域名（r472 回归实证：www.fljtu20.sbs
         // 主文档被网络层整域拦截 → 白屏）。页面/入口自身的域永远放行：宁漏勿杀（白屏比广告严重）。
         if (isSelfHost(host)) return false;
+        // 3.70：骚火广告加载器域名按日轮换（muse-build CDNJS_ROTATING_AD，原样）——
+        // cdnjs.<数字>.xyz，名单列不进，按 host 形态认。放在本站豁免之后（该 host 永远不是本站）。
+        if (host != null && CDNJS_ROTATING_AD.matcher(host.toLowerCase(java.util.Locale.ROOT)).matches()) {
+            DebugLogStore.add("browser", "拦截轮换广告域 " + host);
+            return true;
+        }
         // P0-1：用户规则层改走 RuleConfig（订阅配置 ads 主机表，与 AdBlocker 同源；
         // 边界匹配 + AdDomains + 正则规则，与原来 AdBlocker.isAd 同款判定）。
         if (RuleConfig.get().isAdHost(host)) return true;
@@ -4262,10 +4428,49 @@ public class BrowserActivity extends BaseActivity {
         return u.contains("gdw.js") || u.contains("xs.js") || u.contains("xs2.js");
     }
 
-    /** 3.73：广告加载器（muse-build isAdLoaderUrl，原样）—— 混淆 js 拉的远程广告脚本，域名按日期轮换。 */
+    /** 3.70：DGA 随机域名广告加载器脚本地址形态（muse-build 2026-12-03 hsck，原样）——
+     * https://&lt;8-12 位小写字母数字&gt;.com/&lt;12-14 位时间&gt;.&lt;16-32 位 id&gt;.&lt;1-6 位数字&gt;.&lt;2-5 位后缀&gt;?rid=&lt;同一时间&gt;。
+     * rid 必须等于路径里的时间（\1 反向引用），正常站不会长这样。 */
+    private static final java.util.regex.Pattern DGA_AD_LOADER = java.util.regex.Pattern.compile("^https?://[a-z0-9]{8,12}\\.com/(\\d{12,14})\\.[A-Za-z0-9]{16,32}\\.\\d{1,6}\\.[a-z]{2,5}\\?rid=\\1$", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** 3.70：骚火广告加载器域名按日轮换（muse-build CDNJS_ROTATING_AD，原样）——
+     * cdnjs.&lt;数字&gt;.xyz（如 cdnjs.086123.xyz），名单列不进，按形态认。 */
+    private static final java.util.regex.Pattern CDNJS_ROTATING_AD = java.util.regex.Pattern.compile("^cdnjs\\.\\d+\\.xyz$", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** 3.70：广告点击链接（muse-build isAdClickUrl，原样）——同一广告网络的点击链接 /a?akey=…&wkey=…&aid=…&wid=…，
+     * 域名随机轮换，按路径 /a + 四个参数同时出现认，不看域名。四个参数缺一不可，宁漏勿杀。 */
+    private static boolean isAdClickUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            android.net.Uri uri = android.net.Uri.parse(url);
+            if (!"/a".equals(uri.getPath())) return false;
+            return uri.getQueryParameter("akey") != null && uri.getQueryParameter("wkey") != null
+                    && uri.getQueryParameter("aid") != null && uri.getQueryParameter("wid") != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 3.73：广告加载器（muse-build isAdLoaderUrl，原样）—— 混淆 js 拉的远程广告脚本，域名按日期轮换。
+     * 3.70：加两条 muse-build 2026-12-03（72746fd，hsck）形态规则——DGA 随机域名加载器（DGA_AD_LOADER）
+     * 与 /a?akey= 点击链接（isAdClickUrl），域名随机轮换也不怕，按形态认。 */
     private boolean isAdLoaderUrl(String url) {
         if (TextUtils.isEmpty(url)) return false;
         String u = url.toLowerCase(java.util.Locale.ROOT);
+        // 3.70：DGA 随机域名加载器（muse-build DGA_AD_LOADER，原样）——站内混淆加载器按「日期+时段」算 sha256
+        // 生成随机 .com 域名，每 6 小时一换，名单永远追不上；但脚本地址形态是加载器写死的骨架：
+        // /<13 位毫秒时间>.<活动 id>.<数字位>.<随机后缀>?rid=<同一个时间>。按这个形态拦；
+        // rid 必须等于路径里的时间（正则反向引用 \1），正常站不会长这样，误杀极低。
+        if (DGA_AD_LOADER.matcher(url).matches()) {
+            DebugLogStore.add("browser", "拦截 DGA 加载器 " + url);
+            return true;
+        }
+        // 3.70：/a?akey= 点击链接（muse-build isAdClickUrl，原样）——同一广告网络的点击链接，
+        // 域名同样随机轮换，按路径 /a + akey/wkey/aid/wid 四个参数同时出现认，不看域名。
+        if (isAdClickUrl(url)) {
+            DebugLogStore.add("browser", "拦截广告点击链接 " + url);
+            return true;
+        }
         // v3 PLMM 底飘：d.douytmvbf.site 是底条广告脚本加载器；域名固定、后缀随机，按子串拦。
         if (u.contains("douytmvbf")) return true;
         // v94 按活动根除：路径模板 /cc|/d|/sc/<活动编号> 是活动的骨架，端口非 80/443 就拦。

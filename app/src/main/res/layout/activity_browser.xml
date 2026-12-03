@@ -67,6 +67,17 @@
                 android:src="@drawable/ic_filter"
                 app:tint="?android:attr/textColorPrimary" />
 
+            <!-- 3.71：标记广告开关（点一下进标记模式，再点退出；长按看已标记列表） -->
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/browserAiMark"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="标记"
+                android:padding="10dp"
+                android:src="@drawable/ic_edit"
+                app:tint="?android:attr/textColorPrimary" />
+
             <!-- 3.68 B：真站（找发布页真入口直接跳），与记录开关并列 -->
             <androidx.appcompat.widget.AppCompatImageView
                 android:id="@+id/browserAiFix"
