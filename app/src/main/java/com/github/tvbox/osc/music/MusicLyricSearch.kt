@@ -1,5 +1,10 @@
 package com.github.tvbox.osc.music
 
+import com.fongmi.android.tv.player.lyrics.LrcLibClient
+import com.fongmi.android.tv.player.lyrics.LyricsFetcher
+import com.fongmi.android.tv.player.lyrics.LyricsLine
+import com.fongmi.android.tv.player.lyrics.LyricsMatcher
+import com.fongmi.android.tv.player.lyrics.LyricsRequest
 import com.github.tvbox.osc.util.KV
 import org.json.JSONArray
 import org.json.JSONObject
@@ -222,5 +227,82 @@ val builder = okhttp3.Request.Builder()
 return runCatching {
 client.newCall(builder.build()).execute().use { it.body?.string().orEmpty()}
 }.getOrDefault("")
+}
+
+// ============================================================ wencore 独立歌词包（2.03）
+//
+// 移植自 wencore（com.fongmi.android.tv.player.lyrics，原样复用 8 个文件 + ChineseText）：
+//   - LrcLibClient + LyricsMatcher：LRCLIB 评分匹配（标题/歌手/专辑/时长打分，≥55 分才采用，
+//     同步歌词 +18 分；比本文件 lrclibSearchBest 的“标题+时长”粗排更准）。
+//   - LyricsFetcher：多源拉取（网易云→酷我→LRCLIB），任一源命中同步歌词即返回。
+//   - LyricsParser：逐词解析（<start,dur> 词标签）、制作信息行过滤、元数据行过滤、
+//     多时间标签行展开；解析出的词时间转成 <mm:ss.cc> 写回 LRC 文本，
+//     播放页 MusicLrc 本来就认这种词标签（逐词高亮）。
+// 锁定/导入/纯音乐标记逻辑不动：调用方（MusicRepository.lyricResult）仍先查锁定与纯音乐标记，
+// 这里只负责“自动拉取”这一段。
+
+data class WencoreLyricHit(
+val text: String?,
+val instrumental: Boolean,
+val wordTimed: Boolean,
+val source: String,
+)
+
+/** wencore 歌词包自动拉取：评分 LRCLIB → 多源拉取；都拿不到返回 text=null。 */
+fun fetchWencoreLyric(song: MusicSong): WencoreLyricHit =
+fetchWencoreLyric(song.title, song.artist, song.album, song.durationSec)
+
+fun fetchWencoreLyric(title: String, artist: String, album: String, durationSec: Int): WencoreLyricHit {
+val t = title.trim()
+val a = artist.trim()
+if (t.isBlank()) return WencoreLyricHit(null, false, false, "")
+// 1. 评分 LRCLIB
+runCatching {
+val request = LyricsRequest("", "", t, a, album.trim(), durationSec * 1000L)
+val entries = LrcLibClient().findCandidates(request)
+val best = LyricsMatcher().best(request, entries)
+if (best != null && best.isValid) {
+val text = linesToLrc(best.getLines(durationSec * 1000L))
+if (!text.isNullOrBlank()) {
+return WencoreLyricHit(text, false, best.hasWordTiming(), "LRCLIB·评分")
+}
+}
+// 没拿到歌词、但候选里有纯音乐：按标题/时长打分够高才认
+val instrumental = entries.firstOrNull { it.instrumental }
+if (instrumental != null &&
+LyricsMatcher.matchScore(request, instrumental.trackName, instrumental.artistName, instrumental.duration) >= 30
+) {
+return WencoreLyricHit(null, true, false, "LRCLIB·评分")
+}
+}
+// 2. 多源拉取：网易云→酷我→LRCLIB
+runCatching {
+val lines = LyricsFetcher.fetch(t, a)
+val text = linesToLrc(lines)
+if (!text.isNullOrBlank()) {
+return WencoreLyricHit(text, false, lines.any { it.hasWords }, "多源")
+}
+}
+return WencoreLyricHit(null, false, false, "")
+}
+
+/** wencore 歌词行 → LRC 文本。词时间转成 <mm:ss.cc> 绝对标签，播放页 MusicLrc 本来就认。 */
+private fun linesToLrc(lines: List<LyricsLine>): String {
+if (lines.isEmpty()) return ""
+val sb = StringBuilder()
+for (line in lines) {
+sb.append("[").append(formatLrcTime(line.timeMs)).append("]")
+val words = line.words
+if (words.isEmpty()) {
+sb.append(line.text)
+} else {
+for (word in words) {
+sb.append("<").append(formatLrcTime(line.timeMs + word.startOffsetMs)).append(">")
+sb.append(word.text)
+}
+}
+sb.append("\n")
+}
+return sb.toString()
 }
 }

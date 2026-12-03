@@ -429,6 +429,25 @@ object MusicRepository {
                 return@withContext LyricResult(LyricStatus.FOUND, lrc)
             }
         }
+        // wencore 独立歌词包（2.03）：评分 LRCLIB + 多源拉取（网易→酷我→LRCLIB），逐词解析；
+        // 仍在锁定/导入/纯音乐标记/平台链之后、旧 LRCLIB 兜底之前，拿不到就继续走旧兜底
+        val wencore = runCatching { MusicLyricSearch.fetchWencoreLyric(song) }.getOrNull()
+        if (wencore != null) {
+            if (wencore.instrumental) {
+                MusicLyricSearch.Lock.setInstrumental(key, true)
+                return@withContext LyricResult(LyricStatus.INSTRUMENTAL, null)
+            }
+            if (!wencore.text.isNullOrBlank()) {
+                lastLyricWordTimed = wencore.wordTimed
+                LOG.i("echo-music lyric ok [" + song.title + "] from=wencore-" + wencore.source + " len=" + wencore.text.length)
+                DebugLogStore.add(
+                    "music",
+                    "歌词来源=wencore-" + wencore.source + (if (wencore.wordTimed) "·逐字" else "") +
+                        " [" + song.title + "] 首行=" + firstLyricTag(wencore.text) + " 长度=" + wencore.text.length,
+                )
+                return@withContext LyricResult(LyricStatus.FOUND, wencore.text)
+            }
+        }
         // LRCLIB 兜底（2.95）：平台链都没拿到时再试；纯音乐会记标记，下次不再拉
         val lrclib = runCatching { MusicLyricSearch.fetchLrclibLyric(song) }.getOrNull()
         if (lrclib != null) {
@@ -571,6 +590,23 @@ object MusicRepository {
         // LRCLIB 兜底
         runCatching {
             out.addAll(MusicLyricSearch.fetchLrclibCandidates(song, title, artist))
+        }
+        // wencore 歌词包：评分 LRCLIB + 多源拉取；逐词的排前面
+        runCatching {
+            val hit = MusicLyricSearch.fetchWencoreLyric(title, artist, song.album, song.durationSec)
+            if (!hit.instrumental && !hit.text.isNullOrBlank()) {
+                addCandidate(
+                    MusicLyricSearch.LyricCandidate(
+                        title = title,
+                        artist = artist,
+                        source = "wencore·" + hit.source,
+                        durationSec = song.durationSec,
+                        wordTimed = hit.wordTimed,
+                        preview = MusicLyricSearch.previewOf(hit.text),
+                        lrc = hit.text,
+                    ),
+                )
+            }
         }
         // 逐词优先，其次按时长接近度（与当前歌的时长差）
         out.sortWith(
