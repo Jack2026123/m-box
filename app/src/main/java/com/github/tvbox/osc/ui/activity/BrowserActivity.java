@@ -1738,12 +1738,111 @@ public class BrowserActivity extends BaseActivity {
         "entNode.removeChild(img2);if(ip&&ip!==box2&&ip.children.length===0&&ip.parentNode)ip.parentNode.removeChild(ip",
         ");}if(cd2.parentNode)cd2.parentNode.removeChild(cd2);}box2.classList.remove('dplayer-pre-playing');box2.classL",
         "ist.remove('dplayer-pre-clickable');var v=box2.querySelector('video');if(v){try{v.play();}catch(e){}}},200);}f",
-        "unction killPreRoll(){var cds=document.querySelectorAll('.dplayer-pre-countdown');for(var i=0;i<cds.length;i++",
-        "){killPreRollOne(cds[i]);}var els=document.querySelectorAll('div,span,button');for(var j=0;j<els.length;j++){v",
-        "ar el2=els[j];if(!el2.isConnected)continue;if(el2.querySelector('video,iframe'))continue;var t=txt(el2);if(t.l",
-        "ength>16)continue;if(/^(广告)?(\\d{1,2}:\\d{2}|\\d+s?|\\d+秒)后(自动)?(关闭|关)$/.test(t)){killPreRollOne(el2);}else if(/^(",
-        "跳过广告|SkipAd)$/i.test(t)){var h=el2.tagName==='A'?(el2.getAttribute('href')||''):'';if(el2.tagName!=='A'||h.ind",
-        "exOf('javascript:')===0)clickNeutral(el2);}}}function run(){__museSameHostStats=null;if(document.fullscreenEle",
+        "unction killPreRoll(){try{__museAdStructInit();}catch(e){}var cds=document.querySelectorAll('.dplaye",
+        "r-pre-countdown');for(var i=0;i<cds.length;i++){killPreRollOne(cds[i]);}var els=document.querySelect",
+        "orAll((location.hostname||'').indexOf('xhamster')>=0?'div,span,button,a':'div,span,button');for(var ",
+        "j=0;j<els.length;j++){var el2=els[j];if(!el2.isConnected)continue;if(el2.querySelector('video,iframe",
+        "'))continue;var t=txt(el2);if(t.length>16)continue;if(/^(广告)?(\\d{1,2}:\\d{2}|\\d+s?|\\d+秒)后(自动)?(关闭",
+        "|关)$/.test(t)){killPreRollOne(el2);}else if(__museSkipRe().test(t)){/*2026-11-29 C/D：跳过按钮多语言（简繁日英韩，可",
+        "带倒计时数字）；倒计时未完不点、完了再点；贴片视频静音跳到结尾*/if(/^Skip(in)?([›»>▶⏭→]{1,3}|…|\\.{3})?$/i.test(t.replace(/\\d+(sec",
+        "onds?|secs?|s|秒)?/gi,''))&&!__museSkipBox(el2))continue;try{__museAdVidSkip(el2,'跳过按钮:'+t);}catch(e)",
+        "{}if(__museSkipCd(el2)){__museSkipWatch(el2);continue;}__museSkipClick(el2);}}}function __museSkipRe",
+        "(){return /^(\\d{1,2}(seconds?|secs?|s|秒)?)?(跳过广告|跳過廣告|広告をスキップ(する)?|Skip(Ads?)?(in)?|광고건너뛰기)(\\d{1,2",
+        "}(seconds?|secs?|s|秒)?)?([›»>▶⏭→]{1,3}|…|\\.{3})?$/i;}function __museSkipClick(el){var h=el.tagName=",
+        "=='A'?(el.getAttribute('href')||''):'';if(el.tagName!=='A'||h.indexOf('javascript:')===0)clickNeutra",
+        "l(el);}function __museSkipCd(el){var t=txt(el);if(/\\d/.test(t))return true;var p=el.parentElement;i",
+        "f(p){var pt=txt(p);if(pt.length<=20&&__museSkipRe().test(pt)&&/\\d/.test(pt))return true;}try{if(__m",
+        "useSkipSideCd(el))return true;}catch(e){}return false;}/*2026-11-30 贴片1-3批：播放器框内独立倒计时短元素（如「15 sec」）也",
+        "算倒计时未完*/function __museSkipSideCd(el){var box=__museSkipBox(el);if(!box)return false;var es=box.quer",
+        "ySelectorAll('div,span,p,b,i,em,strong,small,label');for(var i=0;i<es.length&&i<400;i++){var e=es[i]",
+        ";if(e===el||el.contains(e)||e.contains(el))continue;if(e.children.length>0)continue;var t=txt(e);if(",
+        "!t||t.length>14)continue;if(!/^\\d{1,2}(seconds?|secs?|s|秒)$/i.test(t)&&!/^(可在)?\\d{1,2}(秒|s)后?(可)?(",
+        "跳过|跳過)(广告|廣告)?$/i.test(t))continue;var r=e.getClientRects();if(!r||!r.length)continue;var cs=null;tr",
+        "y{cs=getComputedStyle(e);}catch(x){}if(cs&&(cs.visibility==='hidden'||cs.display==='none'))continue;",
+        "return true;}return false;}function __museSkipWatch(el){if(el.__museSkW)return;el.__museSkW=1;var n=",
+        "0;var iv=setInterval(function(){n++;if(n>60||!el.isConnected){clearInterval(iv);return;}try{__museAd",
+        "VidSkip(el,'跳过按钮(倒计时)');}catch(e){}try{if(!__museSkipCd(el)&&__museSkipRe().test(txt(el))){clearInte",
+        "rval(iv);__museSkipClick(el);}}catch(e){}},1000);}function __museSkipBox(el){var a=el.parentElement;",
+        "for(var d=0;d<8&&a&&a!==document.body;d++){if(a.querySelector('video'))return a;a=a.parentElement;}r",
+        "eturn null;}function __museDeclStreams(){var out=[];function add(v){if(typeof v==='string'){if(/^htt",
+        "ps?:\\/\\//i.test(v))out.push(v);}else if(v&&typeof v==='object'&&v.length!==undefined){for(var i=0;",
+        "i<v.length&&i<20;i++)add(v[i]);}}try{var sd=window.stream_data;if(sd&&typeof sd==='object'){for(var ",
+        "k in sd){if(Object.prototype.hasOwnProperty.call(sd,k))add(sd[k]);}}}catch(e){}try{var fv=window.fla",
+        "shvars;if(fv&&typeof fv==='object'){for(var k2 in fv){if(/^video_(alt_)?url/i.test(k2))add(String(fv",
+        "[k2]||'').replace(/^function\\/0\\//,''));}}}catch(e){}/*2026-11-30 贴片1-3批：XVideos 播放器 html5player.s",
+        "etVideoHLS/UrlHigh/UrlLow 声明（只正则抽字符串、不执行；按页缓存、script 数变才重算）*/try{if(window.html5player){var ss=docum",
+        "ent.scripts;if(window.__museXvN!==ss.length){window.__museXvN=ss.length;var xs=[];for(var xi=0;xi<ss",
+        ".length&&xi<400;xi++){var sx=ss[xi];if(sx.src)continue;var tx=sx.text||'';if(tx.indexOf('html5player",
+        ".setVideo')<0)continue;var re=/html5player\\.setVideo(HLS|UrlHigh|UrlLow)\\(\\s*['\\x22]([^'\\x22]+)",
+        "['\\x22]/g;var mm;while((mm=re.exec(tx))&&xs.length<6)xs.push(mm[2]);}window.__museXvD=xs;}var xd=wi",
+        "ndow.__museXvD||[];for(var xj=0;xj<xd.length;xj++)add(xd[xj]);}}catch(e){}/*Eporner：页面同步声明 EP.video.",
+        "player.vid，正片各档由站方 /xhr/video 下发、均在站方同主域 CDN，故登记本页主机*/try{var ep=window.EP&&window.EP.video&&window.",
+        "EP.video.player;if(ep&&typeof ep.vid==='string'&&/^[A-Za-z0-9]{6,16}$/.test(ep.vid))add(location.pro",
+        "tocol+'//'+location.hostname+'/');}catch(e){}try{var pls=document.querySelectorAll('link[rel=preload",
+        "]');for(var pi=0;pi<pls.length;pi++){var ph=pls[pi].getAttribute('href')||'';if(ph.indexOf('.m3u8')>",
+        "=0&&/^https?:\\/\\//i.test(ph))add(ph);}}catch(e){}return out;}function __museRegDom(h){var p=String",
+        "(h||'').toLowerCase().split('.');return p.length>=2?p.slice(-2).join('.'):String(h||'').toLowerCase(",
+        ");}function __museIsDecl(s,dec){if(!dec.length)return false;var ns=String(s).split('#')[0].split('?'",
+        ")[0];var hs='';try{hs=new URL(s,location.href).hostname;}catch(e){}for(var i=0;i<dec.length;i++){var",
+        " d=dec[i];if(String(d).split('#')[0].split('?')[0]===ns)return true;try{if(hs&&__museRegDom(new URL(",
+        "d).hostname)===__museRegDom(hs))return true;}catch(e){}}return false;}function __museAdVidSkip(el,wh",
+        "y){var box=__museSkipBox(el);if(!box)return;var vs=box.querySelectorAll('video');for(var i=0;i<vs.le",
+        "ngth;i++){try{__museAdOne(vs[i],why);}catch(e){}}}/*2026-11-29 贴片按结构认（不看文字）：页面有站方声明正片地址时，正在播、地址非声明且非",
+        "同主域的视频=贴片广告→静音跳尾（被拉回则16倍速），换回正片地址恢复声音/倍速/附属元素；跳过按钮按「播放器框内短文字+倒计时数字消失」认；外链CTA与短角标在贴片期间隐藏*/function __",
+        "museAdStructInit(){if(window.__museAdSI)return;window.__museAdSI=1;var n=0;var iv=setInterval(functi",
+        "on(){n++;if(n>170){clearInterval(iv);return;}try{var vs=document.getElementsByTagName('video');for(v",
+        "ar i=0;i<vs.length;i++){try{__museAdOne(vs[i],'定时');}catch(e){}}}catch(e){}},700);try{var h=function",
+        "(ev){var t=ev&&ev.target;if(t&&t.tagName==='VIDEO'){try{__museAdOne(t,'事件:'+ev.type);}catch(e){}}};v",
+        "ar ks=['play','playing','loadedmetadata','durationchange','loadstart','emptied'];for(var k=0;k<ks.le",
+        "ngth;k++)document.addEventListener(ks[k],h,true);document.addEventListener('ended',function(ev){var ",
+        "t=ev&&ev.target;if(t&&t.tagName==='VIDEO'&&t.__museAdSrc){try{__museAdResume(t);}catch(e){}}},true);",
+        "}catch(e){}}function __museAdIsAd(v,s){if(!s||/^(blob|data|mediasource):/i.test(s))return false;var ",
+        "dec=__museDeclStreams();if(!dec.length)return false;if(__museIsDecl(s,dec))return false;if(v.closest",
+        "&&v.closest('a[href]'))return false;if(inAgeGate(v))return false;try{if(isChallenge(v.parentElement|",
+        "|v))return false;}catch(e){}return true;}function __museAdOne(v,why){if(!v||v.tagName!=='VIDEO')retu",
+        "rn;var s='';try{s=v.currentSrc||v.src||'';}catch(e){}var ad=__museAdIsAd(v,s);if(v.__museAdSrc&&v.__",
+        "museAdSrc!==s){if(!s)return;if(!ad){__museAdRestore(v);return;}v.__museAdSrc='';}if(!ad)return;if(v.",
+        "paused)return;if(v.__museAdSrc!==s){if(v.__museAdMu===undefined){v.__museAdMu=!!v.muted;v.__museAdRa",
+        "te=v.playbackRate||1;}v.__museAdSrc=s;v.__museAdN=0;try{if(window.museClickGuard&&window.museClickGu",
+        "ard.mark)window.museClickGuard.mark(String(s).slice(0,300),String(location.href||''),String(why).sli",
+        "ce(0,60),'preroll');}catch(e){}try{console.log('__PREROLL__'+JSON.stringify({src:String(s).slice(0,3",
+        "00),page:String(location.href||''),why:String(why).slice(0,60)}));}catch(e){}}try{v.muted=true;}catc",
+        "h(e){}try{__museAdBox(v);}catch(e){}var du=v.duration;if(!(du>0)||!isFinite(du))return;if(v.currentT",
+        "ime<du-0.5){v.__museAdN++;if(v.__museAdN<=2){try{v.currentTime=du;}catch(e){}}else{try{if(v.playback",
+        "Rate<16)v.playbackRate=16;}catch(e){}}}}function __museAdRestore(v){try{if(v.__museAdMu===false)v.mu",
+        "ted=false;}catch(e){}try{var r=v.__museAdRate||1;if(v.playbackRate!==r)v.playbackRate=r;}catch(e){}v",
+        ".__museAdSrc='';v.__museAdMu=undefined;v.__museAdRate=undefined;var hs=v.__museAdHid||[];for(var i=0",
+        ";i<hs.length;i++){try{hs[i].style.removeProperty('visibility');}catch(e){}}v.__museAdHid=[];__museAd",
+        "Resume(v);}function __museAdResume(v){var n=0;var iv=setInterval(function(){n++;if(n>12){clearInterv",
+        "al(iv);return;}try{var vs=document.getElementsByTagName('video');var mainPlaying=false;for(var i=0;i",
+        "<vs.length;i++){var x=vs[i];if(!x.isConnected)continue;var s='';try{s=x.currentSrc||x.src||'';}catch",
+        "(e){}if(!s||x.__museAdSrc)continue;if(__museAdIsAd(x,s))continue;if(!x.paused){mainPlaying=true;cont",
+        "inue;}if(x.readyState>0&&!x.ended&&x.currentTime<2){try{var p=x.play();if(p&&p.catch)p.catch(functio",
+        "n(){});}catch(e){}}}if(mainPlaying){clearInterval(iv);}}catch(e){}},500);}function __museVidBox(v){v",
+        "ar b=v.parentElement;if(!b)return null;for(var d=0;d<6;d++){var p=b.parentElement;if(!p||p===documen",
+        "t.body||p===document.documentElement)break;if(isContent(p))break;b=p;}return b;}function __museAdBox",
+        "(v){var box=__museVidBox(v);if(!box)return;var scope=[box];var sb=box.nextElementSibling;for(var q=0",
+        ";q<2&&sb;q++){scope.push(sb);sb=sb.nextElementSibling;}for(var si=0;si<scope.length;si++){var as=sco",
+        "pe[si].tagName==='A'?[scope[si]]:scope[si].querySelectorAll('a[href]');for(var i=0;i<as.length;i++){",
+        "var a=as[i];if(!a.isConnected||a.__museAdCta)continue;if(a.contains(v))continue;if(inAgeGate(a))cont",
+        "inue;try{if(isChallenge(a))continue;}catch(e){}var h=a.getAttribute('href')||'';if(isPlaceholderHref",
+        "(h))continue;if(!foreign(a.href)||(typeof sameBrand==='function'&&sameBrand(a.href)))continue;if(isC",
+        "ontent(a))continue;if(txt(a).length>40)continue;a.__museAdCta=1;try{a.style.setProperty('display','n",
+        "one','important');}catch(e){}}}var els=box.querySelectorAll('div,span,button,a,p');for(var j=0;j<els",
+        ".length;j++){var el=els[j];if(!el.isConnected||el.querySelector('video,iframe,input,select,textarea'",
+        "))continue;var t=txt(el);if(!t||t.length>24)continue;var leaf=true;for(var c=0;c<el.children.length;",
+        "c++){if(txt(el.children[c])===t){leaf=false;break;}}if(!leaf)continue;var hasD=/\\d/.test(t);var idc",
+        "=((el.id||'')+' '+(typeof el.className==='string'?el.className:'')).toLowerCase();if(t.length<=3&&!h",
+        "asD&&idc.indexOf('skip')<0&&!__museSkipRe().test(t)){var cs=null;try{cs=getComputedStyle(el);}catch(",
+        "e){}if(cs&&(cs.position==='absolute'||cs.position==='fixed')&&!el.querySelector('button,[role=button",
+        "],svg')&&el.tagName!=='BUTTON'){if(el.style.visibility!=='hidden'){try{el.style.setProperty('visibil",
+        "ity','hidden','important');}catch(e){}(v.__museAdHid=v.__museAdHid||[]).push(el);}continue;}}if(el._",
+        "_museSkS)continue;if(!/[^\\d\\s:\\/.,()\\-+%]/.test(t))continue;if(hasD){el.__museSkS=1;__museSkipWa",
+        "tchAd(el,v);}else if(idc.indexOf('skip')>=0){el.__museSkS=1;__museSkipClick(el);}}}function __museSk",
+        "ipWatchAd(el,v){var src=v.__museAdSrc;var n=0;var iv=setInterval(function(){n++;if(n>120||!el.isConn",
+        "ected||v.__museAdSrc!==src){clearInterval(iv);return;}var t=txt(el);if(t&&!/\\d/.test(t)&&!v.paused)",
+        "{var sc=false;try{sc=__museSkipSideCd(el);}catch(e){}if(!sc){clearInterval(iv);__museSkipClick(el);}",
+        "}},500);}function run(){__museSameHostStats=null;if(document.fullscreenEle",
         "ment)return;try{sweep();}",
         "catch(e){}}run();setTimeout(run,1200);setTimeout(run,3500);var sweepTimer=setInterval(run,2000);setTimeout(fun",
         "ction(){try{clearInterval(sweepTimer);}catch(e){}},300000);if(document.addEventListener){document.addEventList",
@@ -2641,6 +2740,19 @@ public class BrowserActivity extends BaseActivity {
                 }
                 String url = request.getUrl().toString();
                 String host = request.getUrl().getHost();
+                // 3.76：P 站 MGP 贴片拦截（muse-build push v39 isPrerollAdRequest，原样）——
+                //   同站 /_xa/ads 带 preroll_type= 的贴片配置，或 evtubescms.phncdn.com/pre_videos/ 广告片。
+                //   播放器拿不到配置就走自带失败分支直接起播正片；只拦这一主机 + 路径，正片在 em-h.phncdn.com 不动。
+                //   放行开着时同样跳过，与广告加载器拦截同口径。
+                if (!AiAdRuleStore.isPassthrough(pageHost) && isPrerollAdRequest(request.getUrl())) {
+                    if (!TextUtils.isEmpty(host)) {   // r472 同款：按 host 聚合，onPageFinished 汇总输出
+                        String key = host.toLowerCase();
+                        Integer old = netBlock.get(key);
+                        netBlock.put(key, old == null ? 1 : old + 1);
+                    }
+                    DebugLogStore.add("browser", "拦截 MGP 贴片 " + url);
+                    return empty();
+                }
                 // 3.73：广告加载器拦截（muse-build v53/广告加载器/奇优）—— 在 isAd 分支之前，放行开着时
                 //   同样跳过；只拦请求本身，媒体嗅探在下面照常走（不 early return）。
                 if (!AiAdRuleStore.isPassthrough(pageHost) && isAdLoaderRequest(url, request.getUrl().getPath())) {
@@ -2963,6 +3075,14 @@ public class BrowserActivity extends BaseActivity {
                 try {
                     if (cm != null && cm.message() != null && cm.message().startsWith("__AIMARK__")) {
                         onMarkPicked(cm.message().substring(9));
+                        return true;
+                    }
+                } catch (Throwable ignored) {
+                }
+                // 3.76：接收 CLEAN_JS 贴片结构识别的 __PREROLL__ 回传（贴片视频静音跳尾时记一行日志）。
+                try {
+                    if (cm != null && cm.message() != null && cm.message().startsWith("__PREROLL__")) {
+                        DebugLogStore.add("browser", "贴片广告视频跳到结尾 " + cm.message().substring(11));
                         return true;
                     }
                 } catch (Throwable ignored) {
@@ -4449,6 +4569,22 @@ public class BrowserActivity extends BaseActivity {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** 3.76：P 站系（MGP 播放器）贴片广告请求（muse-build push v39 isPrerollAdRequest，原样）——
+     * 同站 /_xa/ads 带 preroll_type= 的贴片配置，或 evtubescms.phncdn.com/pre_videos/ 广告片。
+     * 只拦这一主机 + 路径（正片在 em-h.phncdn.com，不整拦 phncdn）。 */
+    private static boolean isPrerollAdRequest(android.net.Uri u) {
+        if (u == null) return false;
+        String path = u.getPath();
+        if (path == null) return false;
+        String p = path.toLowerCase(java.util.Locale.ROOT);
+        if (p.equals("/_xa/ads")) {
+            String q = u.getEncodedQuery();
+            return q != null && q.toLowerCase(java.util.Locale.ROOT).contains("preroll_type=");
+        }
+        String h = u.getHost();
+        return h != null && h.toLowerCase(java.util.Locale.ROOT).equals("evtubescms.phncdn.com") && p.startsWith("/pre_videos/");
     }
 
     /** 3.73：广告加载器（muse-build isAdLoaderUrl，原样）—— 混淆 js 拉的远程广告脚本，域名按日期轮换。
