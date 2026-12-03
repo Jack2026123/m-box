@@ -2,9 +2,7 @@ package com.github.tvbox.osc.ui.page
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Checkbox
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -134,43 +132,7 @@ fun MusicConfigPanel() {
             val list = MusicStore.searchable()
             withContext(Dispatchers.IO) {
                 for (src in list) {
-                    val text = try {
-                        if (src.kind == MusicSourceKind.MUSIC_FREE) {
-                            if (!MusicStore.musicFreeEnabled.value) {
-                                val plat = MusicFreeScriptProbe.guessPlatform(src.code)
-                                val platName = com.github.tvbox.osc.music.MusicPlatformNames.properName(plat)
-                                    ?: plat.ifBlank { src.name }
-                                "插件[" + platName + "] 未启用（开关关闭）"
-                            } else {
-                                val host = com.github.tvbox.osc.music.MusicFreeHost.obtain(src)
-                                // 插件启动是异步的，这里等一下
-                                var waited = 0
-                                while (!host.isReady && host.lastError.isBlank() && waited < 8_000) {
-                                    Thread.sleep(50)
-                                    waited += 50
-                                }
-                                when {
-                                    !host.isReady -> "加载失败：" + host.lastError.ifBlank { "超时" }
-                                    host.supportedMethods.isEmpty() -> "已加载，但没导出方法"
-                                    else -> "✓ 插件[" + host.platform.ifBlank { "?" } + "] " +
-                                        host.supportedMethods.joinToString("/")
-                                }
-                            }
-                        } else {
-                            val rt = com.github.tvbox.osc.music.LxRuntime.obtain(src)
-                            when {
-                                rt == null -> "加载失败(null)"
-                                !rt.isReady -> "加载失败：" + rt.lastError.ifBlank { "未知" }
-                                rt.sourcePlatforms.isEmpty() -> "已加载，但没声明平台"
-                                else -> "✓ 洛雪 " + rt.sourcePlatforms.joinToString("/") +
-                                    " · " + rt.qualityMap.entries.joinToString(" ") {
-                                        it.key + ":" + it.value.joinToString(",")
-                                    }
-                            }
-                        }
-                    } catch (th: Throwable) {
-                        "异常：" + (th.message ?: th.javaClass.simpleName)
-                    }
+                    val text = probeSourceHealth(src)
                     synchronized(result) { result[src.id] = text }
                 }
             }
@@ -402,12 +364,9 @@ fun MusicConfigPanel() {
     }
 
     if (subOpen) {
+        // 新版源管理页：导入后留在页内（列表实时更新），点返回退出
         MusicSourceManagePage(
             onDismiss = { subOpen = false },
-            onImported = { results ->
-                report(results.filterNotNull())
-                subOpen = false
-            },
         )
     }
     if (confirmClearOpen) {
@@ -781,309 +740,423 @@ private fun fetchScripts(raw: String): List<Pair<String, String>> {
 }
 
 
+/**
+ * 单个源的健康探测（阻塞调用，调用方放 IO 线程）：真加载一遍脚本，报告平台和音质。
+ * MusicConfigPanel 的自检和新版源管理页的“体检”共用。
+ */
+internal fun probeSourceHealth(src: MusicSource): String {
+    return try {
+        if (src.kind == MusicSourceKind.MUSIC_FREE) {
+            if (!MusicStore.musicFreeEnabled.value) {
+                val plat = MusicFreeScriptProbe.guessPlatform(src.code)
+                val platName = com.github.tvbox.osc.music.MusicPlatformNames.properName(plat)
+                    ?: plat.ifBlank { src.name }
+                "插件[" + platName + "] 未启用（开关关闭）"
+            } else {
+                val host = com.github.tvbox.osc.music.MusicFreeHost.obtain(src)
+                // 插件启动是异步的，这里等一下
+                var waited = 0
+                while (!host.isReady && host.lastError.isBlank() && waited < 8_000) {
+                    Thread.sleep(50)
+                    waited += 50
+                }
+                when {
+                    !host.isReady -> "加载失败：" + host.lastError.ifBlank { "超时" }
+                    host.supportedMethods.isEmpty() -> "已加载，但没导出方法"
+                    else -> "✓ 插件[" + host.platform.ifBlank { "?" } + "] " +
+                        host.supportedMethods.joinToString("/")
+                }
+            }
+        } else {
+            val rt = com.github.tvbox.osc.music.LxRuntime.obtain(src)
+            when {
+                rt == null -> "加载失败(null)"
+                !rt.isReady -> "加载失败：" + rt.lastError.ifBlank { "未知" }
+                rt.sourcePlatforms.isEmpty() -> "已加载，但没声明平台"
+                else -> "✓ 洛雪 " + rt.sourcePlatforms.joinToString("/") +
+                    " · " + rt.qualityMap.entries.joinToString(" ") {
+                        it.key + ":" + it.value.joinToString(",")
+                    }
+            }
+        }
+    } catch (th: Throwable) {
+        "异常：" + (th.message ?: th.javaClass.simpleName)
+    }
+}
+
+
 // ---------------------------------------------------------------------------
 // 源管理页（订阅 + 已装源）
 // ---------------------------------------------------------------------------
 
 /**
- * 源管理页。
+ * 音源管理（简单版）。
  *
- * 结构按宿主 TVBox 的源管理习惯来：
+ * 一眼能看懂：上面三个导入入口，下面是已导入列表。
  *
- *   一、已装音源
- *      · MusicFree 插件（按种类分组，每行带版本 + 删除）
- *      · 洛雪音源
- *   二、可安装插件（订阅清单，勾选批量装）
+ *   导入音源（顺序固定：订阅 → 链接 → 本地）
+ *     1. MusicFree 订阅导入：粘贴 plugins.json 订阅地址，批量添加插件
+ *     2. 脚本/插件链接导入：粘贴洛雪脚本或 MusicFree 插件的下载链接
+ *     3. 本地文件导入：选择本地的洛雪脚本或 MusicFree 插件文件（.js）
+ *   已导入（N）：全部已导入的源在一个列表里，每行源名 + 启用开关 + 删除；
+ *     无源时显示“暂无音源，请从上方导入”。
+ *   右上角“体检”：逐个源真加载一遍脚本，报告平台和音质（复用 probeSourceHealth）。
  *
- * 订阅状态放在顶部卡片里，一眼能看出订阅是否生效、拉到了多少个。
+ * 导入成功后留在本页（列表实时更新），点左上角返回退出。
+ * 后端全部复用现有逻辑：MusicStore.importMany / importScript、
+ * MusicSubscriptions（订阅拉取 + 批量安装）、fetchScripts（链接下载）。
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @androidx.compose.runtime.Composable
 internal fun MusicSourceManagePage(
     onDismiss: () -> Unit,
-    onImported: (List<MusicStore.ImportResult>) -> Unit,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sources by MusicStore.sources.collectAsState()
-    val mfEnabled by MusicStore.musicFreeEnabled.collectAsState()
 
-    var loading by remember { mutableStateOf(true) }
-    var catalog by remember { mutableStateOf<MusicSubscriptions.Catalog?>(null) }
-    var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var installing by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf("") }
-    var subUrl by remember { mutableStateOf(MusicSubscriptions.url()) }
-    // 手动导入（本地文件 / 粘贴脚本）。gitee 被网络阻断时这是唯一能装上插件的路。
-    var importOpen by remember { mutableStateOf(false) }
+    var subOpen by remember { mutableStateOf(false) }
+    var urlOpen by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    // 源 id -> 体检结果文字
+    var healthMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
-    // 已装源：按种类分组
-    val lxSources = remember(sources) { sources.filter { it.kind == MusicSourceKind.LX } }
-    val mfSources = remember(sources) { sources.filter { it.kind == MusicSourceKind.MUSIC_FREE } }
-    val installedNames = remember(mfSources) { mfSources.map { it.name }.toSet() }
-
-    LaunchedEffect(Unit) {
-        loading = true
-        catalog = MusicSubscriptions.fetch(force = false)
-        loading = false
+    fun toast(text: String) {
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
 
-    fun reload(force: Boolean) {
+    fun report(results: List<MusicStore.ImportResult>) {
+        if (results.isEmpty()) return
+        val added = results.count { it is MusicStore.ImportResult.Added }
+        val updated = results.count { it is MusicStore.ImportResult.Updated }
+        val dup = results.count { it is MusicStore.ImportResult.Duplicated }
+        val bad = results.filterIsInstance<MusicStore.ImportResult.Invalid>()
+        val parts = ArrayList<String>(3)
+        if (added > 0) parts.add("新增 $added")
+        if (updated > 0) parts.add("补全 $updated")
+        if (dup > 0) parts.add("已存在 $dup")
+        if (bad.isNotEmpty()) parts.add("失败 ${bad.size}")
+        toast(if (parts.isEmpty()) "没有可导入的内容" else parts.joinToString("，"))
+        bad.firstOrNull()?.let { LOG.i("music-import-reject: " + it.reason) }
+    }
+
+    /** 体检：逐个可搜索源真加载一遍脚本，报告平台和音质。 */
+    fun checkAll() {
+        if (checking) return
+        if (sources.isEmpty()) {
+            toast("还没有音源，先从上方导入")
+            return
+        }
+        checking = true
+        healthMap = emptyMap()
         scope.launch {
-            loading = true
-            catalog = MusicSubscriptions.fetch(force = force)
-            loading = false
+            val result = HashMap<String, String>()
+            val list = MusicStore.searchable()
+            withContext(Dispatchers.IO) {
+                for (src in list) {
+                    val text = probeSourceHealth(src)
+                    synchronized(result) { result[src.id] = text }
+                }
+            }
+            healthMap = result
+            checking = false
+            val ok = result.values.count { it.startsWith("✓") }
+            toast("体检完成：$ok/${list.size} 个可用")
+        }
+    }
+
+    /** 本地文件导入：直接调系统文件选择（批量选 .js），不用中间弹窗。 */
+    fun pickLocalFiles() {
+        val host = context.findActivityOrNull() as? ConfigManageActivity
+        if (host == null) {
+            Toast.makeText(context, R.string.config_pick_local_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        host.launchMusicImportMany { items ->
+            val all = ArrayList<Pair<String, String>>()
+            for ((name, text) in items) {
+                val chunks = splitScripts(text)
+                if (chunks.isEmpty()) {
+                    all.add(name to text)
+                } else if (chunks.size == 1) {
+                    all.add(name to chunks[0].second)
+                } else {
+                    chunks.forEachIndexed { i, (n, c) ->
+                        all.add((name + "#" + (i + 1)).ifBlank { n } to c)
+                    }
+                }
+            }
+            report(importWithLxRetry(all, null))
         }
     }
 
     androidx.compose.material3.Scaffold(
         topBar = {
             androidx.compose.material3.TopAppBar(
-                title = { androidx.compose.material3.Text("源管理") },
+                title = { Text("音源管理") },
                 navigationIcon = {
                     androidx.compose.material3.IconButton(onClick = onDismiss) {
-                        androidx.compose.material3.Icon(
-                            painter = androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_close_clear_cancel),
+                        Icon(
+                            androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "返回",
                         )
                     }
                 },
                 actions = {
-                    androidx.compose.material3.TextButton(onClick = { importOpen = true }) {
-                        androidx.compose.material3.Text("导入")
+                    TextButton(onClick = { checkAll() }, enabled = !checking) {
+                        Text(if (checking) "检测中…" else "体检")
                     }
-                    androidx.compose.material3.Text(
-                        text = "共 " + sources.size + " 个源",
-                        style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                        modifier = androidx.compose.ui.Modifier.padding(end = 12.dp),
-                    )
                 },
             )
         },
     ) { inner ->
         LazyColumn(
-            modifier = androidx.compose.ui.Modifier
+            modifier = Modifier
                 .fillMaxSize()
                 .padding(inner),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
         ) {
-            // ---------------- 订阅状态卡片 ----------------
+            item { SourceSectionHeader("导入音源") }
+            // 顺序固定：订阅 → 链接 → 本地
             item {
-                androidx.compose.material3.Card(
-                    modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                ImportEntryRow(
+                    icon = R.drawable.ic_subscribe_add,
+                    title = "MusicFree 订阅导入",
+                    subtitle = "粘贴 plugins.json 订阅地址，批量添加插件",
+                    onClick = { subOpen = true },
+                )
+            }
+            item {
+                ImportEntryRow(
+                    icon = R.drawable.ic_web_source,
+                    title = "脚本/插件链接导入",
+                    subtitle = "粘贴洛雪脚本或 MusicFree 插件的下载链接",
+                    onClick = { urlOpen = true },
+                )
+            }
+            item {
+                ImportEntryRow(
+                    icon = R.drawable.ic_folder_open,
+                    title = "本地文件导入",
+                    subtitle = "选择本地的洛雪脚本或 MusicFree 插件文件（.js）",
+                    onClick = { pickLocalFiles() },
+                )
+            }
+
+            item { SourceSectionHeader("已导入（${sources.size}）") }
+            if (sources.isEmpty()) {
+                item { SourceEmptyHint("暂无音源，请从上方导入") }
+            } else {
+                items(sources, key = { it.id }) { src ->
+                    val health = healthMap[src.id].orEmpty()
+                    InstalledSourceRow(
+                        name = src.name,
+                        version = src.version,
+                        subtitle = if (health.isNotBlank()) health else src.subtitle,
+                        enabled = src.enabled,
+                        onToggle = { MusicStore.setEnabled(src.id, !src.enabled) },
+                        onDelete = {
+                            MusicStore.remove(src.id)
+                            toast("已删除")
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    if (subOpen) {
+        MusicSubscribeDialog(
+            onDismiss = { subOpen = false },
+            onImported = { results ->
+                subOpen = false
+                report(results)
+            },
+        )
+    }
+
+    if (urlOpen) {
+        MusicUrlImportDialog(
+            onDismiss = { urlOpen = false },
+            onSubmit = { raw, kind ->
+                urlOpen = false
+                scope.launch {
+                    val result = runCatching { withContext(Dispatchers.IO) { fetchScripts(raw) } }
+                    result.fold(
+                        onSuccess = { items -> report(importWithLxRetry(items, kind)) },
+                        onFailure = { th ->
+                            LOG.e("music-import-url-failed: " + th.message)
+                            toast("下载失败：" + (th.message ?: th.javaClass.simpleName))
+                        },
+                    )
+                }
+            },
+        )
+    }
+}
+
+/** 导入入口一行：图标 + 标题 + 副标题，整行可点。 */
+@Composable
+private fun ImportEntryRow(
+    icon: Int,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    androidx.compose.foundation.layout.Column(
-                        modifier = androidx.compose.ui.Modifier.padding(14.dp),
-                    ) {
-                        androidx.compose.foundation.layout.Row(
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        ) {
-                            androidx.compose.material3.Text(
-                                text = "MusicFree 插件",
-                                style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
-                                modifier = androidx.compose.ui.Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { reload(true) }, enabled = !loading) {
-                                androidx.compose.material3.Text(if (loading) "拉取中" else "刷新")
-                            }
-                        }
-                        androidx.compose.material3.Text(
-                            text = "接口音乐站点自动加载",
-                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        androidx.compose.material3.Text(
-                            text = "插件正文托管在 gitee，部分网络下会被阻断。拉不到时用右上角「导入」粘贴脚本。",
-                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        androidx.compose.foundation.layout.Spacer(
-                            modifier = androidx.compose.ui.Modifier.height(6.dp),
-                        )
-                        val cat = catalog
-                        androidx.compose.material3.Text(
-                            text = if (cat == null || cat.isEmpty) {
-                                "当前订阅：" + subUrl + "\n（未拉到清单，检查网络或订阅地址）"
-                            } else {
-                                "当前订阅：" + subUrl + "\n共 " + cat.entries.size + " 个可选插件"
-                            },
-                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            // ---------------- 已装：MusicFree ----------------
-            item {
-                SourceSectionHeader(
-                    "MusicFree 插件（已装 " + mfSources.size + "）",
-                    actionText = if (mfEnabled) "已启用" else "未启用",
-                )
-            }
-            if (mfSources.isEmpty()) {
-                item { SourceEmptyHint("还没有插件，从下面的列表里勾选安装") }
-            } else {
-                items(mfSources, key = { it.id }) { src ->
-                    InstalledSourceRow(
-                        name = src.name,
-                        version = src.version,
-                        subtitle = src.subtitle,
-                        enabled = src.enabled,
-                        onToggle = { MusicStore.setEnabled(src.id, !src.enabled) },
-                        onDelete = { MusicStore.remove(src.id) },
+                    Icon(
+                        painter = painterResource(icon),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(26.dp),
                     )
                 }
             }
-
-            // ---------------- 已装：洛雪 ----------------
-            item {
-                SourceSectionHeader("洛雪音源（已装 " + lxSources.size + "）")
-            }
-            if (lxSources.isEmpty()) {
-                item { SourceEmptyHint("还没有洛雪音源，点右上角「导入」") }
-            } else {
-                items(lxSources, key = { it.id }) { src ->
-                    InstalledSourceRow(
-                        name = src.name,
-                        version = src.version,
-                        subtitle = src.subtitle,
-                        enabled = src.enabled,
-                        onToggle = { MusicStore.setEnabled(src.id, !src.enabled) },
-                        onDelete = { MusicStore.remove(src.id) },
-                    )
-                }
-            }
-
-            // ---------------- 可安装插件 ----------------
-            item {
-                SourceSectionHeader(
-                    "可安装插件",
-                    actionText = if (picked.isEmpty()) "" else "已选 " + picked.size,
+            Spacer(Modifier.size(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
 
-            if (loading) {
-                item {
-                    androidx.compose.foundation.layout.Box(
-                        modifier = androidx.compose.ui.Modifier
+/**
+ * MusicFree 订阅导入弹窗：粘贴 plugins.json 订阅地址 → 拉取清单 → 勾选批量安装。
+ *
+ * 两步都在一个弹窗里：先输地址拉取，拉到清单后变勾选列表（默认全选），点“安装选中”批量装。
+ * 拉取/安装都走 MusicSubscriptions（并发下载 + 镜像竞速），结果交给 onImported 汇报。
+ */
+@Composable
+private fun MusicSubscribeDialog(
+    onDismiss: () -> Unit,
+    onImported: (List<MusicStore.ImportResult>) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var urlText by remember { mutableStateOf(MusicSubscriptions.url()) }
+    var catalog by remember { mutableStateOf<MusicSubscriptions.Catalog?>(null) }
+    var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loading by remember { mutableStateOf(false) }
+    var installing by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf("") }
+
+    fun toast(text: String) {
+        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (catalog == null) "MusicFree 订阅导入" else "选择要安装的插件") },
+        text = {
+            Column {
+                if (loading) {
+                    Box(
+                        modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 24.dp),
-                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                        contentAlignment = Alignment.Center,
                     ) {
                         androidx.compose.material3.CircularProgressIndicator(
-                            modifier = androidx.compose.ui.Modifier.size(26.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
-                }
-            } else if (installing) {
-                item {
-                    androidx.compose.material3.Text(
-                        text = progress,
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        modifier = androidx.compose.ui.Modifier.padding(vertical = 12.dp),
+                } else if (installing) {
+                    Text(
+                        text = progress.ifBlank { "安装中…" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(vertical = 12.dp),
                     )
-                }
-            } else {
-                val cat = catalog
-                if (cat != null && !cat.isEmpty) {
-                    item {
-                        androidx.compose.foundation.layout.Row {
-                            TextButton(onClick = {
-                                picked = cat.entries.map { it.url }.toSet()
-                            }) { androidx.compose.material3.Text("全选") }
-                            TextButton(onClick = { picked = emptySet() }) {
-                                androidx.compose.material3.Text("清空")
-                            }
-                            androidx.compose.foundation.layout.Spacer(
-                                modifier = androidx.compose.ui.Modifier.weight(1f),
-                            )
-                            TextButton(
-                                enabled = picked.isNotEmpty(),
-                                onClick = {
-                                    val targets = cat.entries.filter { it.url in picked }
-                                    if (targets.isEmpty()) return@TextButton
-                                    scope.launch {
-                                        installing = true
-                                        progress = "准备安装 " + targets.size + " 个插件…"
-                                        val results = MusicSubscriptions.install(targets) { done, total, name ->
-                                            progress = if (name.isBlank()) {
-                                                "完成 " + done + "/" + total
-                                            } else {
-                                                "下载 " + name + "（" + (done + 1) + "/" + total + "）"
-                                            }
-                                        }
-                                        installing = false
-                                        picked = emptySet()
-                                        progress = ""
-                                        val okCount = results.count { it != null }
-                                        val failCount = results.size - okCount
-                                        if (okCount == 0 && failCount > 0) {
-                                            // 典型原因：插件正文托管在 gitee，部分网络下会被重置连接。
-                                            // 必须说清楚，否则用户只看到「点了没反应」。
-                                            Toast.makeText(
-                                                context,
-                                                "下载失败：" + failCount + " 个插件都取不到脚本。\n" +
-                                                    "插件正文在 gitee 上，当前网络访问不了。\n" +
-                                                    "请用右上角「导入」粘贴脚本，或换网络后重试。",
-                                                Toast.LENGTH_LONG,
-                                            ).show()
-                                        } else if (failCount > 0) {
-                                            Toast.makeText(
-                                                context,
-                                                "成功 " + okCount + " 个，失败 " + failCount + " 个",
-                                                Toast.LENGTH_LONG,
-                                            ).show()
-                                        }
-                                        onImported(results.filterNotNull())
-                                    }
-                                },
-                            ) { androidx.compose.material3.Text("安装 " + picked.size + " 个") }
+                } else if (catalog == null) {
+                    OutlinedTextField(
+                        value = urlText,
+                        onValueChange = { urlText = it },
+                        label = { Text("plugins.json 订阅地址") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "粘贴 plugins.json 订阅地址，批量添加插件",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    val cat = catalog!!
+                    Text(
+                        text = "共 ${cat.entries.size} 个插件（默认全选）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row {
+                        TextButton(onClick = { picked = cat.entries.map { it.url }.toSet() }) {
+                            Text("全选")
                         }
+                        TextButton(onClick = { picked = emptySet() }) { Text("清空") }
                     }
-                    itemsIndexed(cat.entries) { _, entry ->
-                        val checked = entry.url in picked
-                        val already = entry.name in installedNames
-                        androidx.compose.material3.Card(
-                            modifier = androidx.compose.ui.Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    picked = if (checked) picked - entry.url else picked + entry.url
-                                },
-                        ) {
-                            androidx.compose.foundation.layout.Row(
-                                modifier = androidx.compose.ui.Modifier.padding(
-                                    horizontal = 12.dp,
-                                    vertical = 10.dp,
-                                ),
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    ) {
+                        for (entry in cat.entries) {
+                            val checked = entry.url in picked
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        picked = if (checked) picked - entry.url else picked + entry.url
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                androidx.compose.material3.Checkbox(
+                                Checkbox(
                                     checked = checked,
                                     onCheckedChange = { next ->
                                         picked = if (next) picked + entry.url else picked - entry.url
                                     },
                                 )
-                                androidx.compose.foundation.layout.Column(
-                                    modifier = androidx.compose.ui.Modifier.weight(1f),
-                                ) {
-                                    androidx.compose.material3.Text(
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
                                         text = entry.name,
-                                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                                        style = MaterialTheme.typography.bodyLarge,
                                     )
-                                    val line = buildList {
-                                        if (entry.version.isNotBlank()) add("v" + entry.version)
-                                        if (already) add("已安装")
-                                    }.joinToString(" · ")
-                                    if (line.isNotBlank()) {
-                                        androidx.compose.material3.Text(
-                                            text = line,
-                                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                                    if (entry.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = entry.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -1092,65 +1165,61 @@ internal fun MusicSourceManagePage(
                     }
                 }
             }
-        }
-    }
-
-    // 手动导入弹窗：本地 .js 文件 / 直接粘贴脚本正文。
-    // 订阅源里的插件正文都放在 gitee 上，gitee 在当前网络下连接会被重置，
-    // 所以这条路必须留着，否则订阅列表点「安装」只会静默失败。
-    if (importOpen) {
-        MusicImportDialog(
-            onDismiss = { importOpen = false },
-            onPickFiles = { kind ->
-                importOpen = false
-                val host = context.findActivityOrNull() as? ConfigManageActivity
-                if (host == null) {
-                    Toast.makeText(
-                        context,
-                        R.string.config_pick_local_unavailable,
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    return@MusicImportDialog
-                }
-                // 批量选：多文件一次框完；zip 在回调里已按 extractMusicItems 解包。
-                // 接线逐字复用 MusicConfigPanel 内 addOpen 那段（批量选文件切脚本 +
-                // 强制洛雪重试），结果走 onImported 汇报并关闭源管理页。
-                host.launchMusicImportMany { items ->
-                    val all = ArrayList<Pair<String, String>>()
-                    for ((name, text) in items) {
-                        // 单个文件里也可能拼了好几个脚本，切开一起导
-                        val chunks = splitScripts(text)
-                        if (chunks.isEmpty()) {
-                            all.add(name to text)
-                        } else if (chunks.size == 1) {
-                            all.add(name to chunks[0].second)
-                        } else {
-                            chunks.forEachIndexed { i, (n, c) ->
-                                all.add((name + "#" + (i + 1)).ifBlank { n } to c)
+        },
+        confirmButton = {
+            if (catalog == null) {
+                TextButton(
+                    enabled = urlText.isNotBlank() && !loading,
+                    onClick = {
+                        loading = true
+                        scope.launch {
+                            MusicSubscriptions.setUrl(urlText)
+                            val cat = MusicSubscriptions.fetch(force = true)
+                            loading = false
+                            if (cat.isEmpty) {
+                                toast("拉取失败：没拿到插件清单，检查订阅地址或网络")
+                            } else {
+                                catalog = cat
+                                picked = cat.entries.map { it.url }.toSet()
                             }
                         }
-                    }
-                    onImported(importWithLxRetry(all, kind))
-                }
-            },
-            onPaste = { text, kind ->
-                importOpen = false
-                if (text.isBlank()) return@MusicImportDialog
-                scope.launch {
-                    installing = true
-                    progress = "导入中…"
-                    val results = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        splitScripts(text).map { (name, code) ->
-                            MusicStore.importScript(code, name, kind)
+                    },
+                ) { Text("拉取订阅") }
+            } else {
+                TextButton(
+                    enabled = picked.isNotEmpty() && !installing,
+                    onClick = {
+                        val targets = catalog!!.entries.filter { it.url in picked }
+                        if (targets.isEmpty()) return@TextButton
+                        scope.launch {
+                            installing = true
+                            progress = "准备安装 ${targets.size} 个插件…"
+                            val results = MusicSubscriptions.install(targets) { done, total, name ->
+                                progress = if (name.isBlank()) {
+                                    "完成 $done/$total"
+                                } else {
+                                    "下载 $name（${done + 1}/$total）"
+                                }
+                            }
+                            installing = false
+                            progress = ""
+                            val okCount = results.count { it != null }
+                            val failCount = results.size - okCount
+                            if (okCount == 0 && failCount > 0) {
+                                toast("下载失败：$failCount 个插件都取不到脚本（检查网络）")
+                            } else if (failCount > 0) {
+                                toast("成功 $okCount 个，失败 $failCount 个")
+                            }
+                            onImported(results.filterNotNull())
                         }
-                    }
-                    installing = false
-                    progress = ""
-                    onImported(results)
-                }
-            },
-        )
-    }
+                    },
+                ) { Text("安装 ${picked.size} 个") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }
 
 /** 分组标题 */

@@ -290,11 +290,10 @@ fun MusicHomePage(contentPadding: PaddingValues) {
         toast("正在播放：" + songs[index].title)
     }
 
-    // 源管理页：铺满整屏，返回即关闭
+    // 源管理页：铺满整屏，导入后留在页内，返回即关闭
     if (manageOpen) {
         MusicSourceManagePage(
             onDismiss = { manageOpen = false },
-            onImported = { manageOpen = false },
         )
         return
     }
