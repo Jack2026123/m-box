@@ -164,18 +164,18 @@ class RemoteServer(port: Int, context: Context) : NanoHTTPD(port) {
             return adFilterRedirect(target)
         }
         var text = playlist
-        var changed = false
         try {
             val result = AdFilterEngine.filter(playlist, target, headers)
             if (result != null && result.text != null) {
                 text = result.text
-                changed = result.changed
             }
         } catch (e: Throwable) {
             DebugLogStore.add("AdFilter", "过滤异常，回退原始清单：" + e)
         }
-        // r212：只有过滤后确实变了才缓存，避免把原始清单钉在缓存里让下次也去不了广告。
-        if (changed) putAdFilterCached(target, text)
+        // 秒播优化：过滤后没变（干净清单）也缓存，同款 60 秒 TTL。VOD 是静态清单，60 秒内
+        // 内容不变；干净清单的过滤结果就是原文，缓存它不会钉住错误内容，重复播直接命中，
+        // 不再重跑一遍探测（原来只有变了才缓存，干净的 m3u8 每次播都要重探测）。
+        putAdFilterCached(target, text)
         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/vnd.apple.mpegurl", text)
     }
 

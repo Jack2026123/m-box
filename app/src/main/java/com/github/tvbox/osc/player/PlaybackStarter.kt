@@ -344,6 +344,16 @@ class PlaybackStarter(private val host: Host) {
             goPlayUrl(target, headers)
             return
         }
+        // 秒播优化：Exo 内核的 m3u8 不再走净化预拉——准备时 /adfilter 代理本来就要拉一遍
+        // 清单再过滤，预拉等于同一份清单拉两次、过滤两次。直接走 goPlayUrl，让代理在
+        // 准备时一次做完；mpv（pl==3）不经过 ExoMediaSourceFactory、没有代理，仍走
+        // 净化（它唯一的去广告路）。去广告仍在（代理里做），净化回落仍在（代理三层回退）。
+        val playerType = host.playerCfg()?.optInt("pl", 2) ?: 2
+        if (playerType != 3) {
+            LOG.i("echo-playM3u8-skip-purify-exo:" + target)
+            goPlayUrl(target, headers)
+            return
+        }
         // 修复 m3u8 净化卡死（代号静默丢弃）：直接播 m3u8（parse=0、不走解析）时 playUrlGeneration
         // 从未同步过；之前播过要解析的片子、parseGeneration 涨了之后，PlayContainerViewBridge
         // 的 isParseResultCurrent(gen) 就对不上，直接 return，播放器收不到地址。调 playM3u8 之前

@@ -9,10 +9,7 @@ import com.github.tvbox.osc.data.WatchProgressStore
 import com.github.tvbox.osc.net.Preconnect
 import com.github.tvbox.osc.sourcedata.SourceHelper
 import com.github.tvbox.osc.sourcedata.SourceViewModel
-import com.github.tvbox.osc.util.DefaultConfig
-import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.HistoryHelper
-import com.github.tvbox.osc.util.KV
 import com.github.tvbox.osc.util.LOG
 import com.github.tvbox.osc.util.MD5
 import com.github.tvbox.osc.util.thunder.Jianpian
@@ -217,14 +214,9 @@ class PreloadCoordinator(
             gaveUp(snapshot)
             return
         }
-        if (url.contains(".m3u8") &&
-            KV.get(HawkConfig.M3U8_PURIFY, true) &&
-            !DefaultConfig.noAd(snapshot.playFlag)
-        ) {
-            LOG.i("echo-preload-giveup: m3u8 purify on, url=" + url)
-            gaveUp(snapshot)
-            return
-        }
+        // 秒播优化：m3u8 + 净化开时不再放弃预载——清单过滤现在由 /adfilter 代理在准备时做
+        // （见 PlaybackStarter ①），预载只需解析地址 + 预热连接 + 磁盘预载，不再需要先净化。
+        // NB、parse=1、jx=1 的放弃规则全部保留。
         // 3.72：解析出的播放地址是 NB getM3u8 限时地址时不预载、不缓存——3 秒就作废，
         // 预热 + 下载走完切过去已是死链；不预载，切过去由正常播放现取新地址。
         if (NbReferer.isNb(url)) {

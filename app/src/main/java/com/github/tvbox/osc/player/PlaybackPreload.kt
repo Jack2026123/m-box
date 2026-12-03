@@ -58,13 +58,21 @@ class PlaybackPreload(private val host: Host) {
     }
 
     fun consumeResult(progressKey: String?): Boolean {
-        val coordinator = preloadCoordinator ?: return false
-        val preResult = coordinator.consumeResult(progressKey)
-        if (preResult != null) {
-            host.onPreloadedResult(preResult)
+        val coordinator = preloadCoordinator
+        if (coordinator != null) {
+            val preResult = coordinator.consumeResult(progressKey)
+            if (preResult != null) {
+                host.onPreloadedResult(preResult)
+                return true
+            }
+            coordinator.dropPreloadData()
+        }
+        // 秒播优化：详情页预取的当前集地址（下一集缓存没命中时再查这里）。
+        val detailResult = DetailPrefetch.consume(progressKey)
+        if (detailResult != null) {
+            host.onPreloadedResult(detailResult)
             return true
         }
-        coordinator.dropPreloadData()
         return false
     }
 

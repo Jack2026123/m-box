@@ -3,6 +3,7 @@ package com.github.tvbox.osc.ui.activity
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fongmi.android.tv.player.exo.NbReferer
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.base.App
@@ -14,7 +15,9 @@ import com.github.tvbox.osc.data.EpisodeTotals
 import com.github.tvbox.osc.data.HistoryWriter
 import com.github.tvbox.osc.data.VodFollow
 import com.github.tvbox.osc.event.RefreshEvent
+import com.github.tvbox.osc.music.MusicSession
 import com.github.tvbox.osc.net.SearchHelper
+import com.github.tvbox.osc.player.DetailPrefetch
 import com.github.tvbox.osc.player.PlaybackService
 import com.github.tvbox.osc.player.PlaybackSession
 import com.github.tvbox.osc.sourcedata.SourceViewModel
@@ -22,6 +25,8 @@ import com.github.tvbox.osc.util.HistoryHelper
 import com.github.tvbox.osc.util.LOG
 import com.github.tvbox.osc.util.FloatLog
 import com.github.tvbox.osc.util.LanguageManager
+import com.github.tvbox.osc.util.thunder.Jianpian
+import com.github.tvbox.osc.util.thunder.Thunder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
@@ -42,6 +47,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
+import org.json.JSONArray
+import org.json.JSONObject
 
 class DetailViewModel : ViewModel() {
 
@@ -109,6 +116,9 @@ class DetailViewModel : ViewModel() {
     private var searchJob: Job? = null
     private var detailBuildToken = 0
 
+    /** 秒播优化：详情页预取在途的 progressKey，结果回来时 proKey 对不上就丢弃。 */
+    private var pendingPrefetchKey: String? = null
+
     private var detailRequestToken = 0
 
     private val fallbackCandidates = ArrayList<Movie.Video>()
@@ -146,6 +156,12 @@ class DetailViewModel : ViewModel() {
         viewModelScope.launch {
             sourceViewModel.detailResult.flow.collect { data ->
                 if (DetailResponseGuard.isCurrent(detailRequestToken, data?.detailToken)) onDetailResult(data)
+            }
+        }
+        // 秒播优化：详情页预取的结果从这里回来，校验后进 DetailPrefetch。
+        viewModelScope.launch {
+            sourceViewModel.preloadResult.flow.collect { info ->
+                onDetailPrefetchResult(info)
             }
         }
     }
@@ -531,6 +547,7 @@ class DetailViewModel : ViewModel() {
                 if (!playingList.isNullOrEmpty()) switchSnapshot = null
                 FloatLog.append("app", null, "detailReady flag=${vodInfo?.playFlag} index=${vodInfo?.playIndex}")
                 pageState.value = PageState.Ready
+                prefetchCurrentEpisode()
                 maybeAutoPlayAfterReady()
                 bumpRevision()
                 // 对标昏黄换源后 requestSelectedEpisode：原先在播则自动重开
@@ -550,6 +567,80 @@ class DetailViewModel : ViewModel() {
             }
             handleEmptyDetail(absXml)
         }
+    }
+
+    /**
+     * 秒播优化：详情加载完成后，在后台预取默认线路/续播集的播放地址。
+     * 只预取当前这一集，不拉全线路；结果经 preloadResult 回来、校验后进 DetailPrefetch，
+     * 点播放时直接命中。预取失败不影响正常点播（走原流程）。
+     * 注意：progressKey/subtitleKey 用与 PlaybackStarter.play() 完全相同的拼接方式
+     * （含 null 参与拼接），保证两边算出来是同一个 key。
+     */
+    private fun prefetchCurrentEpisode() {
+        val info = vodInfo ?: return
+        val flag = info.playFlag ?: return
+        val list = info.seriesMap?.get(flag) ?: return
+        if (list.isEmpty()) return
+        val index = info.playIndex.coerceIn(0, list.size - 1)
+        val series = list[index]
+        val seriesUrl = series.url ?: return
+        // 这些地址点播时不走蜘蛛解析（本地直解/磁力/音乐占位符），预取没有意义。
+        if (Jianpian.isJpUrl(seriesUrl) || Thunder.isSupportUrl(seriesUrl) ||
+            MusicSession.isPlaceholder(seriesUrl)
+        ) return
+        val key = info.sourceKey ?: sourceKey
+        // 网页播的源预取会直接打开浏览器，跳过。
+        if (ApiConfig.get().getSource(key)?.isWebPlay() == true) return
+        val progressKey = info.sourceKey + info.id + flag + index + series.name
+        if (progressKey == pendingPrefetchKey) return
+        pendingPrefetchKey = progressKey
+        val subtitleKey = info.sourceKey + "-" + info.id + "-" + flag + "-" + index + "-" + series.name + "-subt"
+        LOG.i("echo-detail-prefetch: " + progressKey)
+        sourceViewModel.getPlayForPreload(key, flag, progressKey, seriesUrl, subtitleKey)
+    }
+
+    /**
+     * 详情预取结果：与 PreloadCoordinator.handlePreloadResult 同一套准入规则
+     * （m3u8 净化那条除外——过滤现在由 /adfilter 代理在准备时做，m3u8 地址也可以缓存）；
+     * NB 限时地址不缓存（3 秒作废）。
+     */
+    private fun onDetailPrefetchResult(info: JSONObject?) {
+        val token = pendingPrefetchKey
+        if (token == null || info == null || token != info.optString("proKey", "")) {
+            if (info != null) LOG.i("echo-detail-prefetch-drop: stale result")
+            return
+        }
+        pendingPrefetchKey = null
+        val msg = info.optString("msg", "")
+        val parse = info.optString("parse", "1") == "1"
+        val jx = info.optString("jx", "0") == "1"
+        val playUrl = info.optString("playUrl", "")
+        val rawUrl = info.opt("url")
+        val url = if (rawUrl is JSONArray) {
+            rawUrl.toString()
+        } else if (rawUrl == null) {
+            ""
+        } else {
+            rawUrl.toString()
+        }
+        if (parse || jx || playUrl.isNotEmpty() || msg.isNotEmpty() ||
+            url.isEmpty() || url.startsWith("[") || url.startsWith("data:application") ||
+            url.startsWith("tvbox-xg:")
+        ) {
+            LOG.i("echo-detail-prefetch-drop: parse=" + parse + " jx=" + jx + " playUrl=" + playUrl + " msg=" + msg + " urlEmpty=" + url.isEmpty())
+            return
+        }
+        if (url.startsWith("http://127.0.0.1") || url.startsWith("https://127.0.0.1") ||
+            url.startsWith("http://localhost") || url.startsWith("https://localhost")
+        ) {
+            LOG.i("echo-detail-prefetch-drop: local proxy url")
+            return
+        }
+        if (NbReferer.isNb(url)) {
+            LOG.i("echo-detail-prefetch-drop: NB getM3u8 resolved url")
+            return
+        }
+        DetailPrefetch.put(token, info)
     }
 
     private fun handleEmptyDetail(data: AbsXml?) {
