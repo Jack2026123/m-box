@@ -6,16 +6,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-// 3.68 C：AI 去广告按站规则库（只存 AI 学习出的规则，不碰静态表与订阅表）。
+// 3.69 C：AI 去广告按站规则库（只存 AI 学习出的规则，不碰静态表与订阅表）。
 //
 // 存储：Prefers 键 ai_ad_rules，一份 JSON，按 host 分桶：
-//   {"example.com": {"domains": [...], "selectors": [...], "triggers": [...]}}
+//   {"example.com": {"domains": [...], "selectors": [...], "triggers": [...], "learnedAt": 1735689600000}}
 //   domains   —— 命中即在网络层按广告拦截的第三方域名（精确 + 子域后缀匹配）
 //   selectors —— DOM 层清理的选择器（display:none + remove + MutationObserver 持续清扫）
 //   triggers  —— 点按才触发的广告：域名（window.open 拦截）或 selector:xxx（点击劫持清理）
+//   learnedAt —— 本桶规则最后一次写入的毫秒时间戳（3.69；旧桶没有该字段时读作 0，视为未知不算过期）
 // 开关态另存一键 ai_ad_enabled：{"example.com": true}，默认关，换站按新站 host 重新读态。
 // 放行态另存一键 ai_ad_passthrough：同款 {"host": bool}，默认关（3.70，浏览器顶栏「放行」开关用）。
-// 单站域名 / 选择器各上限 50 条；triggers 上限同为 50 条。
+// 单站域名 / 选择器各上限 100 条；triggers 上限同为 100 条。
 // 本文件不扩 AdDomains、不碰 AdBlocker.AD_HOSTS（全局单例且订阅 ads 也在用）。
 // 写入必过校验：不含本站主域、不含媒体后缀；选择器禁命中 video 与播放器容器。
 // BrowserActivity 是 Java 调用方：全部公开方法均加 @JvmStatic。
@@ -24,7 +25,10 @@ object AiAdRuleStore {
     const val KEY_RULES = "ai_ad_rules"
     const val KEY_ENABLED = "ai_ad_enabled"
     const val KEY_PASSTHROUGH = "ai_ad_passthrough"
-    const val MAX_PER_KIND = 50
+    const val MAX_PER_KIND = 100
+
+    // 规则过期：最后一次写入超过 30 天算过期（isStale 判；learnedAt 为 0 视为未知，不算过期）。
+    private const val STALE_MS = 30L * 24 * 60 * 60 * 1000
 
     // 规则 JS 的一次守卫名（自有，不复用 CLEAN_JS 的 __museWebClean）。
     const val GUARD_SITE = "__aiAdGuard"
@@ -48,7 +52,8 @@ object AiAdRuleStore {
         val host: String,
         val domains: List<String>,
         val selectors: List<String>,
-        val triggers: List<String>
+        val triggers: List<String>,
+        val learnedAt: Long = 0
     ) {
         fun isEmpty(): Boolean = domains.isEmpty() && selectors.isEmpty() && triggers.isEmpty()
     }
@@ -79,7 +84,7 @@ object AiAdRuleStore {
         if (h.isEmpty()) return AiAdRule("", emptyList(), emptyList(), emptyList())
         val root = loadRoot()
         val obj = root.optJSONObject(h) ?: return AiAdRule(h, emptyList(), emptyList(), emptyList())
-        return AiAdRule(h, jsonStrings(obj.optJSONArray("domains")), jsonStrings(obj.optJSONArray("selectors")), jsonStrings(obj.optJSONArray("triggers")))
+        return AiAdRule(h, jsonStrings(obj.optJSONArray("domains")), jsonStrings(obj.optJSONArray("selectors")), jsonStrings(obj.optJSONArray("triggers")), obj.optLong("learnedAt", 0))
     }
 
     @JvmStatic
@@ -93,6 +98,18 @@ object AiAdRuleStore {
 
     @JvmStatic
     fun hasRules(host: String?): Boolean = !getRule(host).isEmpty()
+
+    // 3.69：本桶规则最后一次写入的毫秒时间戳；旧桶无该字段时返回 0。
+    @JvmStatic
+    fun getLearnedAt(host: String?): Long = getRule(host).learnedAt
+
+    // 3.69：规则是否过期——超过 30 天算过期；learnedAt 为 0（旧桶未知）不算过期。
+    @JvmStatic
+    fun isStale(host: String?): Boolean {
+        val at = getLearnedAt(host)
+        if (at <= 0) return false
+        return System.currentTimeMillis() - at > STALE_MS
+    }
 
     @JvmStatic
     fun hosts(): List<String> {
@@ -108,7 +125,8 @@ object AiAdRuleStore {
 
     // ---------------- 写（落盘前必过校验） ----------------
 
-    // 整站保存：三类各自过校验、各自截到 50 条；三类全空且本站已有桶时删桶（不留空桶）。
+    // 整站保存：三类各自过校验、各自截到 100 条；三类全空且本站已有桶时删桶（不留空桶）。
+    // 非空桶落盘时多存 learnedAt（本次写入的毫秒时间戳，供 isStale 判过期）。
     // 返回 true 表示已落盘（即使个别条目被校验丢掉）；host 为空返回 false。
     @JvmStatic
     fun saveRule(host: String?, domains: List<String>?, selectors: List<String>?, triggers: List<String>?): Boolean {
@@ -125,6 +143,7 @@ object AiAdRuleStore {
             obj.put("domains", JSONArray(d))
             obj.put("selectors", JSONArray(s))
             obj.put("triggers", JSONArray(t))
+            obj.put("learnedAt", System.currentTimeMillis())
             root.put(h, obj)
         }
         saveRoot(root)
@@ -327,7 +346,7 @@ object AiAdRuleStore {
         return false
     }
 
-    // 域名清洗：抽 host、小写、去本站主域与同父域、去媒体后缀、去重、截 50。
+    // 域名清洗：抽 host、小写、去本站主域与同父域、去媒体后缀、去重、截 100。
     // 条目带完整 URL 时只取 host 部分；裸域名直接用。
     @JvmStatic
     fun sanitizeDomains(siteHost: String?, domains: List<String>?): List<String> {

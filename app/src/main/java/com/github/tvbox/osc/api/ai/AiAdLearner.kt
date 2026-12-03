@@ -16,6 +16,7 @@ import android.webkit.WebViewClient
 import com.github.tvbox.osc.api.loader.AiAdRuleStore
 import com.github.tvbox.osc.ui.dialog.AiTaskBoard
 import com.github.tvbox.osc.ui.dialog.callChatHistory
+import com.github.tvbox.osc.util.AdBlocker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -27,26 +28,27 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
-// 3.68 C：AI 去广告模拟学习（开关打开即跑一遍，学完写规则）。
+// 3.69 C：AI 去广告模拟学习（开关打开即跑一遍，学完写规则）。
 //
 // 流程：离屏 WebView 真加载本站（复用 JsRender 的离屏思路，但绝不在当前 WebView 上模拟）
 //   → shouldInterceptRequest 记下全部子请求 URL，媒体只记录不加载
 //   → 渲染后取可疑元素 DOM 快照（fixed 定位、大 z-index、含 ad 特征 class 的 iframe/div）
 //   → 对可疑元素逐个 dispatchEvent 模拟点按，看新开请求 / 弹窗 / window.open，抓点按触发的广告
-//   → 证据截断后喂模型（callChatHistory，120 秒超时，心跳日志复用其内部实现）
+//   → 证据截断（24000 字）后喂模型（callChatHistory，120 秒超时，心跳日志复用其内部实现）
 //   → 模型只返回 JSON {domains, selectors, triggers}，过 AiAdRuleStore 校验后整站写规则。
-// 学习失败（无模型 / 超时 / 空返回 / 解析失败）时回调 onFailure，规则不写半截。
-// 未配模型时直接拒绝，不出空壳。
+//   → 未配模型时不拒绝，走启发式兜底：直接用模拟证据生成规则（质量不如模型，过同样校验）。
+// 模型调用失败（抛异常 / 返回空 / 解析失败）各重试一次再报失败；校验拦掉的条数分三类记日志。
+// 规则落盘带 learnedAt 时间戳（见 AiAdRuleStore.isStale，30 天算过期）。
 //
 // 调用方是 Java（BrowserActivity）：入口 learn() 与 Callback 均按 Java 友好设计，
 // 回调一律回到主线程再调，调用方可在回调里直接改 UI 与开关态。
 object AiAdLearner {
 
-    const val EVIDENCE_MAX_CHARS = 12000
-    private const val PAGE_TIMEOUT_MS = 25000L
-    private const val SIM_TIMEOUT_MS = 90000L
-    private const val MAX_CANDIDATES = 40
-    private const val MAX_CLICKS = 10
+    const val EVIDENCE_MAX_CHARS = 24000
+    private const val PAGE_TIMEOUT_MS = 40000L
+    private const val SIM_TIMEOUT_MS = 120000L
+    private const val MAX_CANDIDATES = 80
+    private const val MAX_CLICKS = 16
     private const val CLICK_SETTLE_MS = 900L
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -72,11 +74,7 @@ object AiAdLearner {
             postFail(callback, siteHost, "已有学习任务在跑")
             return
         }
-        if (!AiConfig.isConfigured()) {
-            learning.set(false)
-            postFail(callback, siteHost, "未配置模型，无法学习（请先在 AI 辅助里配好模型）")
-            return
-        }
+        // 3.69：未配模型不再直接拒绝——runLearn 里模拟跑完后走启发式兜底生成规则。
         if (AiTaskBoard.activeTitle != null) {
             learning.set(false)
             postFail(callback, siteHost, "已有任务在跑：" + AiTaskBoard.activeTitle)
@@ -103,11 +101,19 @@ object AiAdLearner {
         val sim = withTimeoutOrNull(SIM_TIMEOUT_MS) { simulate(context, url) }
         if (sim == null) {
             AiTaskBoard.log("学习失败：模拟超时")
-            postFail(callback, siteHost, "模拟超时（页面 90 秒内未完成模拟）")
+            postFail(callback, siteHost, "模拟超时（页面 120 秒内未完成模拟）")
+            return
+        }
+        AiTaskBoard.log("模拟完成：子请求 " + sim.requests.size + " 条，可疑元素 " + sim.candidateCount + " 个，点按命中 " + sim.clickHits.size + " 次")
+        if (!AiConfig.isConfigured()) {
+            // 3.69：未配模型时不拒绝，走启发式兜底——直接用模拟证据生成规则，不调模型。
+            AiTaskBoard.setProgress(55, "无模型，启发式生成规则…")
+            AiTaskBoard.log("无模型，启发式生成规则（质量不如模型，但过同样的安全校验）")
+            val (domains, selectors, triggers) = buildHeuristicRules(siteHost, sim)
+            finishWithRules(siteHost, domains, selectors, triggers, callback, "启发式")
             return
         }
         AiTaskBoard.setProgress(55, "正在请模型分析…")
-        AiTaskBoard.log("模拟完成：子请求 " + sim.requests.size + " 条，可疑元素 " + sim.candidateCount + " 个，点按命中 " + sim.clickHits.size + " 次")
         val evidence = buildEvidence(url, siteHost, sim)
         val systemPrompt = "你是网页去广告规则分析员。只根据给出的模拟证据，为当前站点生成去广告规则，" +
             "只返回一个 JSON 对象，不要任何解释、不要 markdown 代码块。" +
@@ -116,40 +122,142 @@ object AiAdLearner {
             "selectors：广告元素的 CSS 选择器（优先 id 选择器；绝不能命中 video、播放器容器、播放按钮、正文与导航）。" +
             "triggers：点按才触发广告的证据：能确定落地域名的写裸域名；只能确定元素的写 \"selector:\" + 选择器。" +
             "没有把握的宁可不写；空数组表示本站干净。"
-        val reply = try {
-            withContext(Dispatchers.Default) {
-                callChatHistory(systemPrompt, listOf("user" to evidence))
+        // 3.69：模型调用失败（抛异常 / 返回空 / 解析失败）各重试一次再报失败。
+        var parsed: Triple<List<String>, List<String>, List<String>>? = null
+        var lastReason = ""
+        for (attempt in 1..2) {
+            val reply = try {
+                withContext(Dispatchers.Default) {
+                    callChatHistory(systemPrompt, listOf("user" to evidence))
+                }
+            } catch (e: Throwable) {
+                lastReason = "模型调用失败：" + (e.message ?: e.javaClass.simpleName)
+                AiTaskBoard.log("学习失败：$lastReason")
+                null
             }
-        } catch (e: Throwable) {
-            AiTaskBoard.log("学习失败：模型调用失败：" + (e.message ?: e.javaClass.simpleName))
-            postFail(callback, siteHost, "模型调用失败：" + (e.message ?: e.javaClass.simpleName))
-            return
+            if (reply != null) {
+                if (reply.isBlank()) {
+                    lastReason = "模型返回为空"
+                    AiTaskBoard.log("学习失败：$lastReason")
+                } else {
+                    parsed = parseRuleJson(reply)
+                    if (parsed == null) {
+                        lastReason = "模型返回无法解析为规则 JSON"
+                        AiTaskBoard.log("学习失败：$lastReason")
+                    } else {
+                        break
+                    }
+                }
+            }
+            if (parsed == null && attempt == 1) {
+                AiTaskBoard.log("模型调用失败，正在重试…")
+            }
         }
-        if (reply.isBlank()) {
-            AiTaskBoard.log("学习失败：模型返回为空")
-            postFail(callback, siteHost, "模型返回为空")
-            return
-        }
-        val parsed = parseRuleJson(reply)
         if (parsed == null) {
-            AiTaskBoard.log("学习失败：模型返回无法解析为规则 JSON")
-            postFail(callback, siteHost, "模型返回无法解析为规则 JSON")
+            postFail(callback, siteHost, lastReason)
             return
         }
+        finishWithRules(siteHost, parsed.first, parsed.second, parsed.third, callback, "模型")
+    }
+
+    // 3.69：模型与启发式共用的收尾——过校验、记被拦条数、落盘、回调。
+    // source 仅用于日志区分（"模型" / "启发式"）。
+    private fun finishWithRules(
+        siteHost: String,
+        rawDomains: List<String>,
+        rawSelectors: List<String>,
+        rawTriggers: List<String>,
+        callback: Callback?,
+        source: String
+    ) {
         AiTaskBoard.setProgress(85, "正在写入规则…")
-        val domains = AiAdRuleStore.sanitizeDomains(siteHost, parsed.first)
-        val selectors = AiAdRuleStore.sanitizeSelectors(parsed.second)
-        val triggers = AiAdRuleStore.sanitizeTriggers(siteHost, parsed.third)
+        val domains = AiAdRuleStore.sanitizeDomains(siteHost, rawDomains)
+        val selectors = AiAdRuleStore.sanitizeSelectors(rawSelectors)
+        val triggers = AiAdRuleStore.sanitizeTriggers(siteHost, rawTriggers)
+        // 3.69：校验拦掉的条数分三类记出来（sanitize 前后差值）。
+        val blockedD = rawDomains.size - domains.size
+        val blockedS = rawSelectors.size - selectors.size
+        val blockedT = rawTriggers.size - triggers.size
+        if (blockedD > 0 || blockedS > 0 || blockedT > 0) {
+            AiTaskBoard.log("校验拦掉 域名 " + blockedD + " 条、选择器 " + blockedS + " 条、触发器 " + blockedT + " 条")
+        }
         if (domains.isEmpty() && selectors.isEmpty() && triggers.isEmpty()) {
-            AiTaskBoard.log("学习完成：本站未发现可用的广告规则（模型有返回，但全部被安全校验拦下或为空）")
+            AiTaskBoard.log("学习完成：本站未发现可用的广告规则（" + source + "有返回，但全部被安全校验拦下或为空）")
             AiTaskBoard.setProgress(100, "学习完成")
             postSuccess(callback, siteHost, 0, 0, 0)
             return
         }
         AiAdRuleStore.saveRule(siteHost, domains, selectors, triggers)
-        AiTaskBoard.log("学习完成：已写规则 域名 " + domains.size + " 条，选择器 " + selectors.size + " 条，触发器 " + triggers.size + " 条")
+        AiTaskBoard.log("学习完成（" + source + ")：已写规则 域名 " + domains.size + " 条，选择器 " + selectors.size + " 条，触发器 " + triggers.size + " 条；规则已更新，learnedAt=" + AiAdRuleStore.getLearnedAt(siteHost))
         AiTaskBoard.setProgress(100, "学习完成")
         postSuccess(callback, siteHost, domains.size, selectors.size, triggers.size)
+    }
+
+    // 3.69：无模型启发式兜底——直接用模拟证据生成规则，不调模型。
+    // 质量不如模型，但走同样的 sanitize 安全校验，绝不绕过。
+    private fun buildHeuristicRules(siteHost: String, sim: SimResult): Triple<List<String>, List<String>, List<String>> {
+        // 域名：子请求 host 去本站、去媒体，命中广告特征或静态广告表即收。
+        val domains = LinkedHashSet<String>()
+        for (u in sim.requests) {
+            val h = AiAdRuleStore.hostOf(u)
+            if (h.isEmpty()) continue
+            if (h == siteHost || h.endsWith("." + siteHost)) continue
+            if (AiAdRuleStore.isMediaUrl(u)) continue
+            if (isAdLikeHost(h) || isStaticAdHost(u)) domains.add(h)
+        }
+        // 选择器：候选快照里已筛出的可疑元素选择器。
+        val selectors = parseCandidates(sim.candidatesJson)
+        // 触发器：点按命中里已有的落地域名 / selector: 选择器。
+        val triggers = parseClickHitTriggers(sim.clickHits)
+        return Triple(domains.toList(), selectors, triggers)
+    }
+
+    // 广告特征 host 判定：按域名标签匹配 ad/ads/track/analytics/click/promo/sponsor 等特征。
+    // 裸 "ad" 只认标签边界（ad、ad-xxx、xxx-ad），避免 download/adobe 这类误伤；
+    // "ads" 按子串认（adservice 这类广告域也含 ads）。
+    private fun isAdLikeHost(host: String): Boolean {
+        val labels = host.lowercase().split(".")
+        for (label in labels) {
+            if (label == "ad" || label.startsWith("ad-") || label.endsWith("-ad") || label.contains("ads") ||
+                label.contains("advert") || label.contains("track") || label.contains("analytic") ||
+                label.contains("click") || label.contains("promo") || label.contains("sponsor") ||
+                label.contains("popunder") || label.contains("popup")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // 静态广告表命中：复用 AdBlocker.isAd（AD_HOSTS + AdDomains 静态表），不另造依赖。
+    private fun isStaticAdHost(url: String): Boolean {
+        return try {
+            AdBlocker.isAd(url)
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    // 点按命中转触发器：落地域名写裸域名，能确定元素的写 selector: 选择器。
+    private fun parseClickHitTriggers(clickHits: List<String>): List<String> {
+        val out = ArrayList<String>()
+        for (hit in clickHits) {
+            val arrow = hit.indexOf(" -> ")
+            if (arrow < 0) continue
+            val left = hit.substring(0, arrow).trim()
+            val right = hit.substring(arrow + 4).trim()
+            if (left.startsWith("selector:")) {
+                if (!out.contains(left)) out.add(left)
+            } else if (right.startsWith("new-requests:")) {
+                for (h in right.removePrefix("new-requests:").split(",")) {
+                    val hh = h.trim()
+                    if (hh.isNotEmpty() && !out.contains(hh)) out.add(hh)
+                }
+            } else if (right.isNotEmpty()) {
+                if (!out.contains(right)) out.add(right)
+            }
+        }
+        return out
     }
 
     // 模型回复里抠第一个完整 JSON 对象，取三类数组；抠不到或非法返回 null。
@@ -175,7 +283,7 @@ object AiAdLearner {
         return out
     }
 
-    // 证据拼装：子请求 host 聚合 + 可疑元素快照 + 点按命中，整体截断到 12000 字。
+    // 证据拼装：子请求 host 聚合 + 可疑元素快照 + 点按命中，整体截断到 24000 字。
     private fun buildEvidence(url: String, siteHost: String, sim: SimResult): String {
         val sb = StringBuilder()
         sb.append("站点：").append(url).append("\n本站 host：").append(siteHost).append("\n")
@@ -457,11 +565,11 @@ object AiAdLearner {
     }
 
     // 可疑元素快照 JS：iframe 必列；fixed 定位、大 z-index（>=1000）、id/class 含 ad 特征的 div 也列。
-    // 只回 tag/sel/pos/z/src 四个短字段，40 条封顶，证据省字。
+    // 只回 tag/sel/pos/z/src 四个短字段，80 条封顶，证据省字。
     private const val CANDIDATE_SNAPSHOT_JS =
         "(function(){var out=[];var re=/ad|ads|advert|guanggao|banner|popup|popunder|sponsor|promotion/i;" +
             "var els=document.querySelectorAll('iframe,div,ins,a,img');" +
-            "for(var i=0;i<els.length&&out.length<40;i++){var el=els[i];" +
+            "for(var i=0;i<els.length&&out.length<80;i++){var el=els[i];" +
             "var cs=getComputedStyle(el);var id=el.id||'';" +
             "var cl=(typeof el.className==='string'?el.className:'')||'';" +
             "var z=parseInt(cs.zIndex||'0',10)||0;" +
