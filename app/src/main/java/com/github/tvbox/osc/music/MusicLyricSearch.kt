@@ -280,7 +280,7 @@ runCatching {
 val lines = LyricsFetcher.fetch(t, a)
 val text = linesToLrc(lines)
 if (!text.isNullOrBlank()) {
-return WencoreLyricHit(text, false, lines.any { it.hasWords }, "多源")
+return WencoreLyricHit(text, false, lines.any { it.hasWords() }, "多源")
 }
 }
 return WencoreLyricHit(null, false, false, "")
