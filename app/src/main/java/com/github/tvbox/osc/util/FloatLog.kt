@@ -5,12 +5,18 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.provider.DocumentsContract
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import com.github.tvbox.osc.ui.floatlog.FloatLogView
+import java.io.BufferedReader
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStreamReader
+import java.io.RandomAccessFile
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
@@ -23,6 +29,11 @@ import java.util.Locale
  * 日志来源在各门面处单点接入（DebugLogStore / SpiderDebug / LOG），
  * 统一 append 到这里；面板 FloatLogView 只读这里的快照。
  * 关闭时 append 只做一次 volatile 判断，不进锁、不攒数据。
+ *
+ * 3.75：落盘改为批量刷盘——append 只把格式化好的行推进待写队列，
+ * 由一条后台刷盘线程攒 50 条或 500ms 刷一次（取先到者），不再每次
+ * append 都开关一次文件；关掉时把余下的刷干净（清空时丢弃待写行）。
+ * 落盘文件超过 2MB 自动截断，保留最新约 1MB（按行截）。
  */
 object FloatLog {
 
@@ -33,6 +44,17 @@ object FloatLog {
 
     /** 落盘文件：日志开着就不丢（重启不截断、条数/字节数不顶掉）；只有显式 clear() 才删。 */
     private const val PERSIST_FILE_NAME = "avbox_floatlog.txt"
+
+    // 3.75：批量刷盘参数——攒 50 条或 500ms 刷一次（取先到者）。
+    private const val FLUSH_BATCH_SIZE = 50
+    private const val FLUSH_DELAY_MS = 500L
+    // 3.75：待写队列安全上限（刷盘线程万一挂了也不让队列无限涨；超了丢最旧的）。
+    private const val MAX_PENDING_LINES = 1000
+    // 3.75：落盘文件上限——超过 2MB 自动截断，保留最新约 1MB（按行截）。
+    private const val PERSIST_MAX_BYTES = 2L * 1024 * 1024
+    private const val PERSIST_KEEP_BYTES = 1L * 1024 * 1024
+    // 3.75：导出上限——文件超过 5MB 只导最新的 5MB 部分。
+    private const val EXPORT_MAX_BYTES = 5L * 1024 * 1024
 
     class Entry(
         val seq: Long,
@@ -69,6 +91,22 @@ object FloatLog {
 
     private var appRef: Application? = null
     private var hostRegistered = false
+
+    // 3.75：批量刷盘状态。pendingLines 只存格式化好的行；persistLock 管队列
+    // 与世代，persistWriteLock 管“写文件 / 删文件”互斥，两把锁不嵌套反向，
+    // 不会死锁。persistGeneration 在 clear() 时递增，让已经取出但还没写的
+    // 旧批次作废（不让清空后又把旧行写回来）。
+    private val persistLock = Any()
+    private val persistWriteLock = Any()
+    private val pendingLines = ArrayDeque<String>()
+    @Volatile
+    private var persistGeneration = 0L
+    @Volatile
+    private var persistThread: HandlerThread? = null
+    @Volatile
+    private var persistHandler: Handler? = null
+    // 是否已有一次刷盘在排队（只在 persistLock 内读写）。
+    private var flushPending = false
 
     // 跨 Activity 保留的 UI 状态（球位置 / 是否展开 / 搜索词 / 面板位置）
     var uiExpanded = false
@@ -138,6 +176,8 @@ object FloatLog {
         } else {
             unregisterHost()
             detachAll()
+            // 3.75：关掉时把待写行刷干净（后台线程还在，会执行这次刷盘）。
+            flushPersistNow()
         }
     }
 
@@ -238,55 +278,169 @@ object FloatLog {
         }
     }
 
-    /** 仅在 synchronized(lock) 内调用：把一条记录追到落盘文件（开着就不丢，重启不截断）。 */
-    private fun writePersistLine(entry: Entry) {
+    /** 仅在 synchronized(lock) 内调用：把一条记录格式化成落盘行（只拼字符串，不碰文件）。 */
+    private fun formatPersistLine(entry: Entry): String {
+        val sb = StringBuilder()
+        sb.append(persistDateFormat.format(java.util.Date(entry.timeMillis)))
+        sb.append(" [").append(entry.source).append("]")
+        if (!entry.tag.isNullOrEmpty()) sb.append(" ").append(entry.tag)
+        sb.append(" ").append(entry.text).append("\n")
+        return sb.toString()
+    }
+
+    // 3.75：批量刷盘。append 只把行推进队列就返回，文件 I/O 全在后台线程做。
+
+    /** 刷盘线程（懒创建；创建失败返回 null，调用方直接丢行，不阻塞 append）。 */
+    private fun ensurePersistHandler(): Handler? {
+        persistHandler?.let { return it }
+        synchronized(persistLock) {
+            persistHandler?.let { return it }
+            return try {
+                val thread = HandlerThread("FloatLogPersist")
+                thread.start()
+                val handler = Handler(thread.looper)
+                persistThread = thread
+                persistHandler = handler
+                handler
+            } catch (ignored: Throwable) {
+                null
+            }
+        }
+    }
+
+    private val flushRunnable = Runnable {
+        synchronized(persistLock) { flushPending = false }
+        flushPersistBatch()
+    }
+
+    /** 有待写行时确保一次刷盘在排队（500ms 后）；已在排队就不重复发。 */
+    private fun schedulePersistFlush() {
+        val handler = ensurePersistHandler() ?: return
+        synchronized(persistLock) {
+            if (flushPending) return
+            flushPending = true
+            handler.postDelayed(flushRunnable, FLUSH_DELAY_MS)
+        }
+    }
+
+    /** 立即刷一次（关掉时用；已有排队时取消延时、改成立即执行）。 */
+    private fun flushPersistNow() {
+        val handler = persistHandler ?: return
+        synchronized(persistLock) {
+            if (pendingLines.isEmpty()) return
+            handler.removeCallbacks(flushRunnable)
+            flushPending = true
+            handler.post(flushRunnable)
+        }
+    }
+
+    /** 把一行推进待写队列；攒够 50 条立即刷，否则 500ms 后刷。 */
+    private fun enqueuePersistLine(line: String) {
+        val handler = ensurePersistHandler() ?: return // 刷盘线程建不起来就丢行，不阻塞
+        var size = 0
+        synchronized(persistLock) {
+            pendingLines.addLast(line)
+            while (pendingLines.size > MAX_PENDING_LINES) pendingLines.pollFirst()
+            size = pendingLines.size
+        }
+        if (size >= FLUSH_BATCH_SIZE) flushPersistNow() else schedulePersistFlush()
+    }
+
+    /**
+     * 3.75：后台刷盘（只在刷盘线程跑）。先把队列整批取出，再一次性写文件，
+     * 写完顺手检查文件上限。失败静默（丢了就丢了），绝不抛回调用方。
+     * 锁顺序：persistLock（取队列）→ persistWriteLock（写文件），
+     * 写前再核对世代——clear() 若在取队之后跑过，本批直接作废。
+     */
+    private fun flushPersistBatch() {
+        val batch: ArrayList<String>
+        val gen: Long
+        synchronized(persistLock) {
+            if (pendingLines.isEmpty()) return
+            batch = ArrayList(pendingLines)
+            pendingLines.clear()
+            gen = persistGeneration
+        }
+        synchronized(persistWriteLock) {
+            if (gen != persistGeneration) return // 取队后被 clear() 过，旧行作废
+            try {
+                val file = persistFile() ?: return
+                val sb = StringBuilder()
+                for (line in batch) sb.append(line)
+                java.io.FileOutputStream(file, true).use { it.write(sb.toString().toByteArray(Charsets.UTF_8)) }
+                maybeTruncatePersistFile(file)
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * 3.75：落盘文件超过 2MB 时截断，保留最新约 1MB（按行截，不截半行），
+     * 文件头写一行截断说明。调用方须持有 persistWriteLock（与写盘/删文件互斥）。
+     */
+    private fun maybeTruncatePersistFile(file: File) {
         try {
-            val file = persistFile() ?: return
-            val sb = StringBuilder()
-            sb.append(persistDateFormat.format(java.util.Date(entry.timeMillis)))
-            sb.append(" [").append(entry.source).append("]")
-            if (!entry.tag.isNullOrEmpty()) sb.append(" ").append(entry.tag)
-            sb.append(" ").append(entry.text).append("\n")
-            java.io.FileOutputStream(file, true).use { it.write(sb.toString().toByteArray(Charsets.UTF_8)) }
+            if (!file.exists() || file.length() <= PERSIST_MAX_BYTES) return
+            val raf = RandomAccessFile(file, "r")
+            try {
+                raf.seek(file.length() - PERSIST_KEEP_BYTES)
+                var b: Int
+                do {
+                    b = raf.read()
+                } while (b != -1 && b != '\n'.code)
+                val remaining = (raf.length() - raf.filePointer).toInt()
+                val tail = ByteArray(remaining)
+                if (remaining > 0) raf.readFully(tail)
+                val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
+                    .format(Date(System.currentTimeMillis()))
+                val note = stamp + " [system] 日志文件已截断，仅保留最新约 1MB\n"
+                java.io.FileOutputStream(file, false).use { out ->
+                    out.write(note.toByteArray(Charsets.UTF_8))
+                    if (remaining > 0) out.write(tail)
+                }
+            } finally {
+                try {
+                    raf.close()
+                } catch (ignored: Throwable) {
+                }
+            }
         } catch (ignored: Throwable) {
         }
+    }
+
+    /** append / appendDiag 共用：进内存环形缓冲 + 格式化后推进待写队列（不做文件 I/O）。 */
+    private fun addEntry(source: String, tag: String?, body: String) {
+        val line: String
+        synchronized(lock) {
+            val entry = Entry(++seqCounter, System.currentTimeMillis(), Thread.currentThread().name, source, tag, body)
+            deque.addLast(entry)
+            totalBytes += body.length + (tag?.length ?: 0) + 48
+            while (deque.size > MAX_ENTRIES || totalBytes > MAX_BYTES) {
+                val old = deque.pollFirst() ?: break
+                totalBytes -= old.text.length + (old.tag?.length ?: 0) + 48
+            }
+            line = formatPersistLine(entry)
+        }
+        enqueuePersistLine(line)
     }
 
     @JvmStatic
     fun append(source: String, tag: String?, text: String?) {
         if (!enabled) return
         val body = text ?: return
-        synchronized(lock) {
-            val entry = Entry(++seqCounter, System.currentTimeMillis(), Thread.currentThread().name, source, tag, body)
-            deque.addLast(entry)
-            totalBytes += body.length + (tag?.length ?: 0) + 48
-            while (deque.size > MAX_ENTRIES || totalBytes > MAX_BYTES) {
-                val old = deque.pollFirst() ?: break
-                totalBytes -= old.text.length + (old.tag?.length ?: 0) + 48
-            }
-            writePersistLine(entry)
-        }
+        addEntry(source, tag, body)
     }
 
     /**
      * 诊断日志专用：不看 enabled 开关，永远记。给 DiagLog 用——
      * release 下 R8 会删掉 LOG / android.util.Log 调用，诊断日志走这里
      * 才能进悬浮日志面板和 avbox_floatlog.txt。内容和 append 完全一样，
-     * 只是不判断开关。
+     * 只是不判断开关。（3.75：同样走批量刷盘通道。）
      */
     @JvmStatic
     fun appendDiag(source: String, tag: String?, text: String?) {
         val body = text ?: return
-        synchronized(lock) {
-            val entry = Entry(++seqCounter, System.currentTimeMillis(), Thread.currentThread().name, source, tag, body)
-            deque.addLast(entry)
-            totalBytes += body.length + (tag?.length ?: 0) + 48
-            while (deque.size > MAX_ENTRIES || totalBytes > MAX_BYTES) {
-                val old = deque.pollFirst() ?: break
-                totalBytes -= old.text.length + (old.tag?.length ?: 0) + 48
-            }
-            writePersistLine(entry)
-        }
+        addEntry(source, tag, body)
     }
 
     fun clear() {
@@ -294,6 +448,14 @@ object FloatLog {
             deque.clear()
             totalBytes = 0
             clearGeneration++
+        }
+        // 3.75：丢弃待写队列的旧行并递增世代（已取出但还没写的旧批作废）；
+        // 再与刷盘写互斥地删文件，避免删完又被旧批写回来。
+        synchronized(persistLock) {
+            pendingLines.clear()
+            persistGeneration++
+        }
+        synchronized(persistWriteLock) {
             try {
                 persistFile()?.delete()
             } catch (ignored: Throwable) {
@@ -315,14 +477,13 @@ object FloatLog {
         }
         if (file != null && file.exists() && file.length() > 0L) {
             try {
-                val text = file.readText(Charsets.UTF_8)
-                var count = 0
-                val stamp = Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} ")
-                for (line in text.lines()) {
-                    if (stamp.containsMatchIn(line)) count++
-                }
+                val (text, count, partial) = readPersistFileForExport(file)
                 if (count > 0) {
-                    return StringBuilder().append("AVBox运行日志，共").append(count).append("条\n").append(text).toString()
+                    val sb = StringBuilder()
+                    sb.append("AVBox运行日志，共").append(count).append("条")
+                    if (partial) sb.append("（仅导出最新部分）")
+                    sb.append("\n").append(text)
+                    return sb.toString()
                 }
             } catch (ignored: Throwable) {
             }
@@ -338,6 +499,50 @@ object FloatLog {
             sb.append(" ").append(entry.text).append("\n")
         }
         return sb.toString()
+    }
+
+    /**
+     * 3.75：流式读落盘文件（不整文件读进内存）。文件超过 5MB 时只读最新
+     * 的 5MB（按行对齐），返回（文本，带时间戳的行数，是否只导了部分）。
+     */
+    private fun readPersistFileForExport(file: File): Triple<String, Int, Boolean> {
+        val partial = file.length() > EXPORT_MAX_BYTES
+        val sb = StringBuilder()
+        var count = 0
+        val stamp = Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} ")
+        if (!partial) {
+            BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8)).use { reader ->
+                var line = reader.readLine()
+                while (line != null) {
+                    if (stamp.containsMatchIn(line)) count++
+                    sb.append(line).append('\n')
+                    line = reader.readLine()
+                }
+            }
+        } else {
+            FileInputStream(file).use { fis ->
+                var toSkip = file.length() - EXPORT_MAX_BYTES
+                while (toSkip > 0) {
+                    val skipped = fis.skip(toSkip)
+                    if (skipped <= 0) break
+                    toSkip -= skipped
+                }
+                // 跳过不完整的首行（按字节找换行；UTF-8 里换行字节不会出现在多字节字符内）。
+                var b = fis.read()
+                while (b != -1 && b != '\n'.code) {
+                    b = fis.read()
+                }
+                BufferedReader(InputStreamReader(fis, Charsets.UTF_8)).use { reader ->
+                    var line = reader.readLine()
+                    while (line != null) {
+                        if (stamp.containsMatchIn(line)) count++
+                        sb.append(line).append('\n')
+                        line = reader.readLine()
+                    }
+                }
+            }
+        }
+        return Triple(sb.toString(), count, partial)
     }
 
     fun currentSeq(): Long = synchronized(lock) { seqCounter }
