@@ -578,14 +578,12 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
             dx /= len
             dy /= len
             val d = dx * lx + dy * ly
-            // 2026-10-25: dark-side faces return at faint warm gray
-            // for contrast (face tones only, no drop shadow).
-            // 2026-12-03: 白色全去掉——亮面不再画白面，只留背光侧淡淡的暖灰面做区分；
-            // 刻面只剩细细的面分界，不再有任何白色块。
+            // 2026-12-03: 白色全去掉，但刻面要看得见——不用白，改用暖灰的深浅区分：
+            // 受光面极淡暖灰 0.08、背光面加深到 0.25，明暗差拉开，刻面重新可读，全程无白。
             val color = if (d < 0f) {
-                shade.copy(alpha = htScaled(0.10f * t * (-d)))
+                shade.copy(alpha = htScaled(0.25f * t * (-d)))
             } else {
-                Color.Transparent
+                shade.copy(alpha = htScaled(0.08f * t * d))
             }
             val facet = Path().apply {
                 moveTo(center.x, center.y)
@@ -617,14 +615,13 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
                 nx = -nx
                 ny = -ny
             }
-            // 2026-12-03: 白色切光线已去掉，只留背光侧一条极淡暗线做面分界。
-            // 2026-12-03: 背光暗线同步压淡，强化切面边界但不抢眼。
-            val shadeLineAlpha = htScaled(0.06f * t)
+            // 2026-12-03: 白色切光线已去掉；暗线加深到 0.12、加粗到 1.4px，让刻面分界看得清。
+            val shadeLineAlpha = htScaled(0.12f * t)
             drawLine(
                 color = shadeLine.copy(alpha = shadeLineAlpha),
                 start = Offset(p0.x - nx * 1f, p0.y - ny * 1f),
                 end = Offset(p1.x - nx * 1f, p1.y - ny * 1f),
-                strokeWidth = 1.0f,
+                strokeWidth = 1.4f,
             )
         }
     }
