@@ -31,7 +31,6 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -220,10 +219,10 @@ class EdgeTtsPlayer(private val appContext: Context) {
             val voiceName = ReaderStore.novelSettings().ttsVoice.ifBlank { VOICE_NAME }
             val connectionId = UUID.randomUUID().toString().replace("-", "")
             val requestId = UUID.randomUUID().toString().replace("-", "")
-            val url = "wss://speech.platform.bing.com/consumer/speech/synthesize" +
-                "/readaloud/edge/v1?TrustedClientToken=$TRUSTED_TOKEN" +
+            val url = "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1" +
+                "?Ocp-Apim-Subscription-Key=$TRUSTED_TOKEN" +
                 "&ConnectionId=$connectionId" +
-                "&Sec-MS-GEC=${secMsGec()}&Sec-MS-GEC-Version=$GEC_VERSION"
+                "&Sec-MS-GEC=${EdgeTtsDrm.generateSecMsGecV2()}&Sec-MS-GEC-Version=$GEC_VERSION"
             val request = Request.Builder().url(url)
                 .header("Pragma", "no-cache")
                 .header("Cache-Control", "no-cache")
@@ -291,15 +290,6 @@ class EdgeTtsPlayer(private val appContext: Context) {
             cont.invokeOnCancellation { webSocket.cancel() }
         }
 
-    private fun secMsGec(): String {
-        var ticksSeconds = System.currentTimeMillis() / 1000 + WINDOWS_EPOCH_OFFSET_SECONDS
-        ticksSeconds -= ticksSeconds % 300
-        val fileTime = ticksSeconds * 10_000_000L
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest("$fileTime$TRUSTED_TOKEN".toByteArray(Charsets.US_ASCII))
-        return digest.joinToString("") { "%02X".format(it) }
-    }
-
     private fun edgeDate(): String {
         val format = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT'Z", Locale.US)
         format.timeZone = TimeZone.getTimeZone("UTC")
@@ -356,11 +346,13 @@ class EdgeTtsPlayer(private val appContext: Context) {
 
     private companion object {
         const val TRUSTED_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
-        const val GEC_VERSION = "1-130.0.2849.68"
+        // v2 token (EdgeTtsDrm) + new endpoint api.msedgeservices.com:
+        // Microsoft retired the old speech.platform.bing.com endpoint
+        // and the v1 token on 2026-10-10 (old combo answers 403).
+        const val GEC_VERSION = "2-143.0.3650.75"
         const val VOICE_NAME = "zh-CN-XiaoxiaoNeural"
-        const val WINDOWS_EPOCH_OFFSET_SECONDS = 11644473600L
         const val EDGE_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
+                "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"
     }
 }
