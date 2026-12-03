@@ -94,7 +94,9 @@ jobs:
       - name: chmod gradlew
         run: chmod +x gradlew
 
-      - name: Restore signing material from secrets
+      # 正式 key 来自 secrets；缺 secret 时现场生成一次性 key 继续构建
+      # （fork / 新环境也能出包验证），并打 warning 说明此包无法覆盖安装正式版。
+      - name: Prepare signing keystore (formal from secrets, else throwaway)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -102,12 +104,22 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::缺少 Secret KEYSTORE_BASE64"; exit 1; }
-          [ -n "$RELEASE_STORE_PASSWORD" ] || { echo "::error::缺少 Secret RELEASE_STORE_PASSWORD"; exit 1; }
-          [ -n "$RELEASE_KEY_ALIAS" ] || { echo "::error::缺少 Secret RELEASE_KEY_ALIAS"; exit 1; }
-          [ -n "$RELEASE_KEY_PASSWORD" ] || { echo "::error::缺少 Secret RELEASE_KEY_PASSWORD"; exit 1; }
           mkdir -p .key
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > .key/app-release.jks
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            [ -n "$RELEASE_STORE_PASSWORD" ] || { echo "::error::缺少 Secret RELEASE_STORE_PASSWORD"; exit 1; }
+            [ -n "$RELEASE_KEY_ALIAS" ] || { echo "::error::缺少 Secret RELEASE_KEY_ALIAS"; exit 1; }
+            [ -n "$RELEASE_KEY_PASSWORD" ] || { echo "::error::缺少 Secret RELEASE_KEY_PASSWORD"; exit 1; }
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > .key/app-release.jks
+            echo "SIGN_MODE=formal" >> "$GITHUB_ENV"
+            KA="$RELEASE_KEY_ALIAS"; KSP="$RELEASE_STORE_PASSWORD"; KKP="$RELEASE_KEY_PASSWORD"
+            echo "== formal keystore from secrets =="
+          else
+            keytool -genkeypair -keystore .key/app-release.jks -alias android -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android -dname "CN=AVBox, O=AVBox"
+            echo "SIGN_MODE=throwaway" >> "$GITHUB_ENV"
+            KA=android; KSP=android; KKP=android
+            echo "::warning::No KEYSTORE_BASE64 secret - signing with a throwaway key (APK cannot update one signed with another key)"
+          fi
           # gradle.properties 是 gitignore 的，这里现场生成（含签名与构建配置）
           {
             echo "android.useAndroidX=true"
@@ -120,10 +132,14 @@ jobs:
             echo "org.gradle.parallel=false"
             echo "org.gradle.tooling.parallel=true"
             echo "RELEASE_STORE_FILE=.key/app-release.jks"
-            echo "RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS"
-            echo "RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD"
-            echo "RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=$KA"
+            echo "RELEASE_STORE_PASSWORD=$KSP"
+            echo "RELEASE_KEY_PASSWORD=$KKP"
           } > gradle.properties
+          # 供后面的 apksigner 重签步骤使用（secret 值由 Actions 自动打码）
+          echo "SIGN_KEY_ALIAS=$KA" >> "$GITHUB_ENV"
+          echo "SIGN_STORE_PASSWORD=$KSP" >> "$GITHUB_ENV"
+          echo "SIGN_KEY_PASSWORD=$KKP" >> "$GITHUB_ENV"
           ls -l .key/app-release.jks
           for k in RELEASE_STORE_FILE RELEASE_KEY_ALIAS RELEASE_STORE_PASSWORD RELEASE_KEY_PASSWORD; do
             grep -q "^$k=" gradle.properties || { echo "::error::gradle.properties 缺少 $k"; exit 1; }
@@ -134,10 +150,17 @@ jobs:
           export CHAQUOPY_BUILD_PYTHON="$(which python3)"
           echo "CHAQUOPY_BUILD_PYTHON=$CHAQUOPY_BUILD_PYTHON"
           "$CHAQUOPY_BUILD_PYTHON" --version
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --stacktrace || \
+            (echo "== first attempt failed, retrying once ==" && \
+             ./gradlew assembleRelease --no-daemon --stacktrace)
 
-      - name: Rename & verify APK
+      # AGP 9 里 enableV1/V2/V3Signing 是 no-op，签名须在交付环节用
+      # apksigner 显式重做；同时断言 v1 方案存在、证书指纹与
+      # KEY_CERT_SHA256 secret 一致（防错 keystore 导致无法覆盖安装）。
+      - name: Re-sign v1/v2/v3 and verify APK
         id: apk
+        env:
+          CERT_SHA256: ${{ secrets.KEY_CERT_SHA256 }}
         run: |
           set -euo pipefail
           SRC=app/build/outputs/apk/release/AVBox_release.apk
@@ -147,13 +170,58 @@ jobs:
           OUT="AVBox_${VERSION}_arm64-v8a.apk"
           cp "$SRC" "$OUT"
 
-          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort -r | head -n1)"
-          echo "apksigner: $APKSIGNER"
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$OUT" || { echo "::error::APK 签名校验失败"; exit 1; }
+          BT="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 1 -type d | sort -r | head -n1)"
+          APKSIGNER="$BT/apksigner"
+          ZIPALIGN="$BT/zipalign"
+          echo "build-tools: $BT"
+          [ -x "$APKSIGNER" ] || { echo "::error::找不到 apksigner"; exit 1; }
+          [ -x "$ZIPALIGN" ] || { echo "::error::找不到 zipalign"; exit 1; }
+          "$ZIPALIGN" -p -f 4 "$OUT" "$OUT.aligned"
+          "$APKSIGNER" sign --ks .key/app-release.jks --ks-key-alias "$SIGN_KEY_ALIAS" \
+            --ks-pass env:SIGN_STORE_PASSWORD --key-pass env:SIGN_KEY_PASSWORD \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+            --out "$OUT.signed" "$OUT.aligned"
+          mv "$OUT.signed" "$OUT"
+          rm -f "$OUT.aligned"
+          "$APKSIGNER" verify --verbose --print-certs "$OUT" | tee verify.txt
+          grep -q "Verified using v1 scheme (JAR signing): true" verify.txt || { echo "::error::APK 缺少 v1 签名"; exit 1; }
+          if [ -n "$CERT_SHA256" ]; then
+            grep -qi "SHA-256 digest: $CERT_SHA256" verify.txt || { echo "::error::证书指纹不符（期望 $CERT_SHA256）"; exit 1; }
+            echo "cert fingerprint OK"
+          else
+            echo "::notice::KEY_CERT_SHA256 not set - fingerprint check skipped ($SIGN_MODE key)"
           fi
+          rm -f verify.txt
           echo "size: $(du -h "$OUT" | cut -f1)"
           echo "path=$OUT" >> "$GITHUB_OUTPUT"
+
+      # 防 D8 duplicate type_ids 坏包：解析每个 classes dex 的 type_ids
+      # 表，出现重复即 fail。
+      - name: Check DEX for duplicate type_ids
+        env:
+          APK: ${{ steps.apk.outputs.path }}
+        run: |
+          set -euo pipefail
+          python3 - "$APK" <<'PY'
+          import struct
+          import sys
+          import zipfile
+
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as z:
+              dex_names = [n for n in z.namelist() if n.startswith("classes") and n.endswith(".dex")]
+              assert dex_names, "no classes dex found in APK"
+              for name in dex_names:
+                  data = z.read(name)
+                  type_ids_size = struct.unpack_from("<I", data, 56)[0]
+                  type_ids_off = struct.unpack_from("<I", data, 60)[0]
+                  type_ids = struct.unpack_from("<%dI" % type_ids_size, data, type_ids_off)
+                  if len(set(type_ids)) != len(type_ids):
+                      print(f"DUPLICATE type_ids in {name}: {len(type_ids)} entries, {len(set(type_ids))} unique")
+                      sys.exit(1)
+                  print(f"{name}: {type_ids_size} type_ids, no duplicates")
+          print("DEX check OK")
+          PY
 
       # 同版本重跑时 action-gh-release 会就地更新已有 release（只换 APK），此时不该再打扰订阅者
       - name: Check if release already exists
