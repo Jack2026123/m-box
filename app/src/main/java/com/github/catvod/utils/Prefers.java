@@ -16,6 +16,11 @@ public class Prefers {
         return context.getSharedPreferences("avbox_prefers", Context.MODE_PRIVATE);
     }
 
+    /** wencore 移植需要：返回底层 SharedPreferences，供需要同步 commit 的调用方使用（为空时调用方自行回落）。 */
+    public static SharedPreferences getPrefers() {
+        return prefs();
+    }
+
     public static boolean getBoolean(String key, boolean defaultValue) {
         SharedPreferences prefs = prefs();
         return prefs == null ? defaultValue : prefs.getBoolean(key, defaultValue);
