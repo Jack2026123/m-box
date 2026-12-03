@@ -225,13 +225,13 @@ object AiRepair {
         return try {
             FileOutputStream(tmp).use { it.write(content.toByteArray(Charsets.UTF_8)) }
             if (target.exists() && !target.delete()) {
-                LOG.i("AiRepair", "writeAtomic 回退到直接写（目标删不掉，非原子）：" + path)
+                LOG.d("AiRepair", "writeAtomic 回退到直接写（目标删不掉，非原子）：" + path)
                 target.writeText(content, Charsets.UTF_8)
                 tmp.delete()
                 return true
             }
             if (tmp.renameTo(target)) return true
-            LOG.i("AiRepair", "writeAtomic 回退到直接写（改名失败，非原子）：" + path)
+            LOG.d("AiRepair", "writeAtomic 回退到直接写（改名失败，非原子）：" + path)
             target.writeText(content, Charsets.UTF_8)
             tmp.delete()
             true
@@ -542,6 +542,32 @@ object AiRepair {
         return out
     }
 
+    // 3.73 R6 修正：Android 内置 org.json 的 JSONObject 没有 similar()（那是新版 org.json-java
+    // 才有的方法），这里自己做顺序无关的深比较：对象比 key 集合 + 逐值递归，数组比长度 + 逐项递归。
+    private fun jsonDeepEquals(a: Any?, b: Any?): Boolean {
+        if (a === b) return true
+        if (a == null || b == null) return false
+        if (a is JSONObject && b is JSONObject) {
+            if (a.length() != b.length()) return false
+            val keys = a.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (!b.has(k)) return false
+                if (!jsonDeepEquals(a.opt(k), b.opt(k))) return false
+            }
+            return true
+        }
+        if (a is JSONArray && b is JSONArray) {
+            if (a.length() != b.length()) return false
+            for (i in 0 until a.length()) {
+                if (!jsonDeepEquals(a.opt(i), b.opt(i))) return false
+            }
+            return true
+        }
+        if (a === JSONObject.NULL || b === JSONObject.NULL) return a === b
+        return a == b
+    }
+
     // 本地配置文件写回：按 key 替换 sites 里的一条，备份＋原子写；远程订阅返回 null（无法写回）。
     // 3.73 R6：originalJson 是修源开始时读入内存的该源快照（可空）。写回前比对磁盘上同 key
     // 的当前内容与快照是否一致——配置在对话框打开后被外部改过时，拒绝写回（修旧版盖新版），
@@ -565,7 +591,7 @@ object AiRepair {
                         } catch (ignored: Throwable) {
                             null
                         }
-                        if (snapshot != null && !obj.similar(snapshot)) {
+                        if (snapshot != null && !jsonDeepEquals(obj, snapshot)) {
                             return "本地配置已被外部改过（该源内容与修源开始时不一致），未写回：请重新打开源列表再修"
                         }
                     }
