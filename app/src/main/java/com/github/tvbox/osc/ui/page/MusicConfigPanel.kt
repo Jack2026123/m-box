@@ -47,6 +47,7 @@ import com.github.tvbox.osc.music.MusicSourceKind
 import com.github.tvbox.osc.music.MusicSource
 import com.github.tvbox.osc.music.MusicStore
 import com.github.tvbox.osc.music.MusicSubscriptions
+import com.github.tvbox.osc.music.WencoreMusicBridge
 import com.github.tvbox.osc.player.ui.findActivityOrNull
 import com.github.tvbox.osc.ui.activity.ConfigManageActivity
 import com.github.tvbox.osc.ui.components.SettingsCard
@@ -86,6 +87,10 @@ fun MusicConfigPanel() {
     var urlOpen by remember { mutableStateOf(false) }
     var confirmClearOpen by remember { mutableStateOf(false) }
     var subOpen by remember { mutableStateOf(false) }
+    // wencore 接线：MusicFree 插件粘贴导入 + 首选音质
+    var mfPasteOpen by remember { mutableStateOf(false) }
+    var qualityPrefOpen by remember { mutableStateOf(false) }
+    var qualityPref by remember { mutableStateOf(WencoreMusicBridge.preferredQuality) }
     // MusicFree 插件数量提到顶层：订阅入口要用，原来它定义在 item lambda 内部
     val mfCount = sources.count { it.kind == MusicSourceKind.MUSIC_FREE }
     var busy by remember { mutableStateOf(false) }
@@ -225,6 +230,26 @@ fun MusicConfigPanel() {
                     enabled = !busy,
                     valueText = if (busy) "导入中…" else "链接",
                     onClick = { urlOpen = true },
+                )
+                // wencore 接线：粘贴 MusicFree 插件代码，走 MusicFreeImport 校验后入库
+                SettingsRow(
+                    title = "导入 MusicFree 插件",
+                    subtitle = "粘贴 .js 插件代码（缺 getMediaSource/search 会直接报原因）",
+                    enabled = !busy,
+                    valueText = "粘贴",
+                    onClick = { mfPasteOpen = true },
+                )
+                // wencore 接线：全局首选音质，播放时按 MusicQuality 的 rank 选档
+                SettingsRow(
+                    title = "首选音质",
+                    subtitle = "播放时优先取这档，没有就按等级就近往下退",
+                    enabled = !busy,
+                    valueText = if (qualityPref.isBlank()) {
+                        "未设置"
+                    } else {
+                        WencoreMusicBridge.qualityDisplayName(qualityPref)
+                    },
+                    onClick = { qualityPrefOpen = true },
                 )
                 SettingsRow(
                     title = "MusicFree 插件市场",
@@ -388,6 +413,111 @@ fun MusicConfigPanel() {
             },
         )
     }
+
+    if (mfPasteOpen) {
+        MusicFreePasteDialog(
+            onDismiss = { mfPasteOpen = false },
+            onSubmit = { code ->
+                mfPasteOpen = false
+                val outcome = runCatching {
+                    WencoreMusicBridge.importMusicFreeText(code, "粘贴导入.js")
+                }
+                outcome.fold(
+                    onSuccess = { report(listOf(it.stored)) },
+                    onFailure = { th ->
+                        LOG.e("music-import-mf-failed: " + th.message)
+                        toast("导入失败：" + (th.message ?: th.javaClass.simpleName))
+                    },
+                )
+            },
+        )
+    }
+    if (qualityPrefOpen) {
+        MusicQualityPrefDialog(
+            current = qualityPref,
+            onDismiss = { qualityPrefOpen = false },
+            onSelect = { value ->
+                qualityPref = value
+                WencoreMusicBridge.preferredQuality = value
+                qualityPrefOpen = false
+                toast(if (value.isBlank()) "已清除首选音质" else "首选音质：" + WencoreMusicBridge.qualityDisplayName(value))
+            },
+        )
+    }
+}
+
+// wencore 接线：粘贴 MusicFree 插件代码的对话框（走 MusicFreeImport 校验后入库）。
+@Composable
+private fun MusicFreePasteDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("粘贴 MusicFree 插件代码") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("插件代码（.js）") },
+                minLines = 6,
+                maxLines = 12,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (text.isNotBlank()) onSubmit(text) },
+                enabled = text.isNotBlank(),
+            ) { Text("导入") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+// wencore 接线：全局首选音质选择（中文档名档位，pickQuality 经 MusicQualityPref 按等级解析）。
+@Composable
+private fun MusicQualityPrefDialog(
+    current: String,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    val options = listOf(
+        "" to "未设置",
+        "标准" to "标准",
+        "高品质" to "高品质",
+        "无损" to "无损",
+        "母带" to "母带",
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("首选音质") },
+        text = {
+            Column {
+                for ((value, label) in options) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(value) }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (current == value) "✓ $label" else "　$label",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }
 
 // ==================================================================== 行

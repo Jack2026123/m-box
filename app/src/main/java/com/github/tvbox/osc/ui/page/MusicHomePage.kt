@@ -95,6 +95,8 @@ fun MusicHomePage(contentPadding: PaddingValues) {
     var panel by remember { mutableStateOf(Panel.HOME) }
     // 顶部「源管理」入口：打开后铺满，返回即关闭
     var manageOpen by remember { mutableStateOf(false) }
+    // wencore 接线面板（歌手 / 榜单·歌单 / MF 推荐）：打开后铺满，返回即关闭
+    var wencorePanel by remember { mutableStateOf<WencorePanelKind?>(null) }
 
     // 平台切换：null = 全部；选中后搜索只搜该平台，发现区也跟着切
     var platformFilter by remember { mutableStateOf<String?>(null) }
@@ -298,6 +300,19 @@ fun MusicHomePage(contentPadding: PaddingValues) {
         return
     }
 
+    // wencore 面板（歌手 / 榜单·歌单 / MF 推荐）：铺满整屏，返回即关闭
+    val wencoreKind = wencorePanel
+    if (wencoreKind != null) {
+        WencoreMusicPanel(
+            kind = wencoreKind,
+            initialPlatform = platformFilter ?: "kw",
+            contentPadding = contentPadding,
+            onPlaySongs = ::playSongs,
+            onBack = { wencorePanel = null },
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -397,6 +412,19 @@ fun MusicHomePage(contentPadding: PaddingValues) {
                         MusicEntry("队列", "📋", Modifier.weight(1f)) {
                             if (queue.isEmpty()) toast("队列是空的") else panel = Panel.QUEUE
                         }
+                    }
+                }
+
+                // wencore 接线入口：歌手（LxSingerSearch）/ 榜单·歌单（LxBrowseSearch）
+                // / MF 推荐（MfBrowseSearch），都走 WencoreMusicBridge
+                item {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MusicEntry("歌手", "🎤", Modifier.weight(1f)) { wencorePanel = WencorePanelKind.SINGER }
+                        MusicEntry("榜单", "🎵", Modifier.weight(1f)) { wencorePanel = WencorePanelKind.BROWSE }
+                        MusicEntry("MF 推荐", "📀", Modifier.weight(1f)) { wencorePanel = WencorePanelKind.MF_BROWSE }
                     }
                 }
 

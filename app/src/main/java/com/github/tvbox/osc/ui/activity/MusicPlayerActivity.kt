@@ -422,9 +422,15 @@ class MusicPlayerActivity : BaseActivity(), PlaybackPage {
             ui.qualityOptions = com.github.tvbox.osc.music.MusicQuality
                 .preferOrder(song.qualities, song.platform)
             ui.collected = com.github.tvbox.osc.music.MusicSession.isLiked(song)
-            // 初始音质：用户覆盖 > 上次实际取到 > 最高档
+            // 初始音质：用户覆盖 > 全局首选（wencore rank 选档）> 上次实际取到 > 最高档
             ui.quality = com.github.tvbox.osc.music.MusicSession.qualityFor(song)
+                ?.takeIf { it.isNotBlank() }
+                ?: com.github.tvbox.osc.music.WencoreMusicBridge.pickQuality(
+                    com.github.tvbox.osc.music.WencoreMusicBridge.preferredQuality,
+                    ui.qualityOptions,
+                )
                 ?: com.github.tvbox.osc.music.MusicSession.resolvedQuality.value
+                    .takeIf { it.isNotBlank() }
                 ?: ui.qualityOptions.firstOrNull().orEmpty()
             LOG.i(
                 "echo-music meta [" + song.title + "] qualities=" +

@@ -182,9 +182,13 @@ object MusicRepository {
      */
     suspend fun media(song: MusicSong, quality: String? = null): MusicMedia? =
         withContext(Dispatchers.IO) {
+            val started = android.os.SystemClock.elapsedRealtime()
             // 1. 自身源取链
             var result = tryOwnSource(song, quality)
-            if (result != null) return@withContext result
+            if (result != null) {
+                WencoreMusicBridge.recordLatency(song.sourceId, android.os.SystemClock.elapsedRealtime() - started, true)
+                return@withContext result
+            }
 
             // 2. 兜底：重搜
             LOG.i("music-media fallback for [" + song.title + " - " + song.artist + "]")
@@ -202,11 +206,13 @@ object MusicRepository {
                     val match = page.songs.firstOrNull { it.title == song.title } ?: continue
                     val media = runCatching { tryOwnSource(match, quality) }.getOrNull()
                     if (media != null) {
+                        WencoreMusicBridge.recordLatency(match.sourceId, android.os.SystemClock.elapsedRealtime() - started, true)
                         LOG.i("music-media fallback hit via " + other.name)
                         return@withContext media
                     }
                 }
             }
+            WencoreMusicBridge.recordLatency(song.sourceId, android.os.SystemClock.elapsedRealtime() - started, false)
             lastErrorFlow.value = "取不到播放地址"
             null
         }
@@ -232,6 +238,8 @@ object MusicRepository {
             // 用户手动选过的档位优先
             MusicSession.qualityFor(usable)?.let { add(it) }
             if (!quality.isNullOrBlank()) add(quality)
+            // 全局首选音质（wencore MusicQuality 按 rank 选档；没设偏好时返回 null，不占位）
+            WencoreMusicBridge.resolvePlaybackQuality(usable)?.let { add(it) }
             if (source.kind == MusicSourceKind.MUSIC_FREE) {
                 // MusicFree 用本体档位名
                 addAll(MusicFreeMapper.QUALITIES)

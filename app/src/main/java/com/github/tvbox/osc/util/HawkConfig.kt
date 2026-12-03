@@ -114,6 +114,9 @@ object HawkConfig {
     const val MUSIC_LIKED_SONGS = "music_liked_songs"
     const val MUSIC_QUEUE = "music_queue"
 
+    /** 全局首选音质（wencore MusicQuality 选档用；空 = 不指定，走最高档）。 */
+    const val MUSIC_PREFERRED_QUALITY = "music_preferred_quality"
+
     /**
      * MusicFree 插件引擎开关，**默认关闭**。
      *
