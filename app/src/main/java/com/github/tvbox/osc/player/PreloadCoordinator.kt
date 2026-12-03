@@ -3,6 +3,7 @@ package com.github.tvbox.osc.player
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.fongmi.android.tv.player.exo.NbReferer
 import com.github.tvbox.osc.data.AppGraph
 import com.github.tvbox.osc.data.WatchProgressStore
 import com.github.tvbox.osc.net.Preconnect
@@ -140,6 +141,12 @@ class PreloadCoordinator(
             gaveUp(snapshot)
             return
         }
+        // 3.72：下一集地址本身就是 NB getM3u8 限时地址（早已过期）时不预载，切过去由正常播放现取新地址。
+        if (NbReferer.isNb(nextUrl)) {
+            LOG.i("echo-preload-giveup: NB getM3u8, skip preload")
+            gaveUp(snapshot)
+            return
+        }
         activeSnapshot = snapshot
         requestToken = snapshot.nextKey + PRELOAD_KEY_SUFFIX
         LOG.i("echo-preload-resolve: " + nextUrl)
@@ -215,6 +222,13 @@ class PreloadCoordinator(
             !DefaultConfig.noAd(snapshot.playFlag)
         ) {
             LOG.i("echo-preload-giveup: m3u8 purify on, url=" + url)
+            gaveUp(snapshot)
+            return
+        }
+        // 3.72：解析出的播放地址是 NB getM3u8 限时地址时不预载、不缓存——3 秒就作废，
+        // 预热 + 下载走完切过去已是死链；不预载，切过去由正常播放现取新地址。
+        if (NbReferer.isNb(url)) {
+            LOG.i("echo-preload-giveup: NB getM3u8 resolved url, skip preload")
             gaveUp(snapshot)
             return
         }

@@ -2,6 +2,7 @@ package com.github.tvbox.osc.player
 
 import android.text.TextUtils
 import android.util.Base64
+import com.fongmi.android.tv.player.exo.NbReferer
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.api.DanmakuApi
@@ -195,7 +196,15 @@ class PlaybackFetch(private val controller: PlaybackController) {
                     controller.initParse(flag, userJxList, playUrl, url)
                 } else {
                     if (view != null) view.showParse(false)
-                    if (view != null) controller.playUrl(playUrl + url, headers)
+                    val finalUrl = playUrl + url
+                    // 3.72：NB getM3u8 是限时一次性地址（约 3 秒作废）——交出过的再出现即视为过期，
+                    // 不播死链，走解析失败流程（自动试下一条线路/报错），切集现取新地址。
+                    if (NbReferer.isNb(finalUrl) && !NbReferer.markHanded(finalUrl)) {
+                        LOG.i("echo-nb-expired: already handed out, skip stale NB url")
+                        controller.handleResolvePlayUrlFailed("NB 地址已过期，请重新进入本集")
+                    } else if (view != null) {
+                        controller.playUrl(finalUrl, headers)
+                    }
                 }
                 if (TextUtils.isEmpty(danmaku)) {
                     checkDanmu("", null)
