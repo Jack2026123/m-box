@@ -17,6 +17,18 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * r156：m3u8 广告过滤引擎（能力口径对齐影视+ 1.2.1 的 AdRemover）。
+ *
+ * <p>做法：把播放列表按 #EXT-X-DISCONTINUITY 切成区块，区块内**采样**若干分片做探测
+ * （Range GET 拿字节数与首段 MD5），再综合三类证据打分 ——
+ * ①结构证据（CUE-OUT / CUE-IN / SCTE-35 / DATERANGE）；
+ * ②码率证据（分片码率相对全片基线中位数的比值，阈值越大越保守）；
+ * ③指纹证据（命中历史广告签名 = 强证据，命中无广告缓存 = 强豁免）。
+ * 区块证据数达到采样门限才整块删除，避免单段误杀。</p>
+ *
+ * <p>它只能去掉「被单独切成广告分片」的贴片/插播广告，画面内嵌的水印、口播广告不在能力范围。</p>
+ */
 public final class AdFilterEngine {
 
     private static final String TAG = "AdFilter";
@@ -28,6 +40,7 @@ public final class AdFilterEngine {
 
     private static final double MIN_SEGMENT_SECONDS = 5.0;
     private static final double MAX_SEGMENT_SECONDS = 120.0;
+    // r212：探测候选上限与整批探测预算 —— 清单请求必须让播放器在十几秒内拿到，否则直接判超时。
     private static final int MAX_CANDIDATES = 16;
     private static final long PROBE_BUDGET_MS = 1800L;
 
@@ -110,6 +123,7 @@ public final class AdFilterEngine {
         return false;
     }
 
+    /** 母列表：把每个子清单地址换成走本地过滤代理，子清单再次进入本引擎。 */
     private static Result filterMaster(String[] lines, String baseUrl, long begin) {
         boolean changed = false;
         boolean expectUri = false;
@@ -121,6 +135,7 @@ public final class AdFilterEngine {
                 continue;
             }
             if (line.startsWith("#EXT-X-MEDIA") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF")) {
+                // r357：渲染流（音轨/字幕/iframe）URI 相对时同样会打到本机 404，先绝对化再交给播放器直连。
                 String replaced = absolutizeAttr(line, baseUrl);
                 if (replaced != null) {
                     lines[i] = replaced;
@@ -131,19 +146,23 @@ public final class AdFilterEngine {
             if (line.startsWith("#")) continue;
             if (!expectUri) continue;
             expectUri = false;
-            String absolute = resolve(baseUrl, line);
-            if (absolute != null && !absolute.equals(line)) {
-                lines[i] = absolute;
+            String wrapped = AdFilterEntry.wrap(resolve(baseUrl, line));
+            if (wrapped != null) {
+                lines[i] = wrapped;
                 changed = true;
             }
         }
         if (!changed) return pass(join(lines), "母清单未改写", begin);
-        return new Result(join(lines), 0, 0, 0, System.currentTimeMillis() - begin, true, "母清单子链绝对化");
+        return new Result(join(lines), 0, 0, 0, System.currentTimeMillis() - begin, true, "母清单子链改走过滤代理");
     }
 
     private static Result filterMedia(String[] lines, String baseUrl, Map<String, String> headers, long begin) {
         List<Segment> segments = parse(lines, baseUrl);
         if (segments.isEmpty()) return pass(join(lines), "无分片", begin);
+        // r357：分片行与 KEY/MAP URI 统一改写为绝对地址。经本机代理下发的清单若保留相对路径，
+        // 播放器会拿代理地址当基准解析（RFC 3986 §5.3），分片请求全部打到本机 Nano 上 404，
+        // preparation 永远完不成（真机实证 3001「Loading finished before preparation is complete」；
+        // FTHT-214 正片分片全为根相对 /20261027/... → 127.0.0.1:PORT/20261027/... → 404）。
         int absolutized = absolutize(lines, segments, baseUrl);
         if (absolutized > 0) DebugLogStore.add(TAG, "分片地址绝对化 " + absolutized + " 行（防相对路径打到本机 404）");
         boolean live = !hasEndList(lines);
@@ -180,7 +199,7 @@ public final class AdFilterEngine {
         }
         StringBuilder builder = new StringBuilder();
         for (int i = 0; i < lines.length; i++) {
-            if (skip[i] && !isGlobalHeader(lines[i])) continue;
+            if (skip[i] && !isGlobalHeader(lines[i])) continue; // r358：全局头行豁免——头部广告块 startLine=0 会连带删掉 #EXTM3U 等清单级标签，输出不以 #EXTM3U 开头 → ExoPlayer 3002（FTHT-214 真机实证）
             builder.append(lines[i]);
             if (i < lines.length - 1) builder.append('\n');
         }
@@ -192,6 +211,9 @@ public final class AdFilterEngine {
         return new Result(builder.toString(), removed.size(), removedBlocks, removedSeconds, cost, true, reason);
     }
 
+    // r358：清单级全局标签 —— 与具体分片无关的元数据行，删除广告块时必须原样保留。
+    // #EXT-X-KEY 也豁免：头部 KEY 会被并进第一段范围，若广告与正片共用头部 KEY（AES-128），
+    // 删块会误删正片解密钥；KEY 行残留最多是无用的 METHOD 声明，不破坏解析（纯收益）。
     private static boolean isGlobalHeader(String line) {
         String t = line.trim();
         return t.equals("#EXTM3U") || t.startsWith("#EXT-X-VERSION") || t.startsWith("#EXT-X-TARGETDURATION")
@@ -254,7 +276,10 @@ public final class AdFilterEngine {
         return blocks;
     }
 
+    /** 采样：每块前 N 段 + marker 段 + 末段，控制探测流量（一部番通常 < 20 段）。 */
     private static List<Segment> pick(Iterable<Block> blocks, int sample, boolean live) {
+        // r212：候选总量封顶。长清单（数百段、被切成很多块）原来会按「每块 sample 段」线性膨胀，
+        // 探测一多就要一分多钟，播放器等不到清单直接判超时。这里优先保留 marker 段，其余截断。
         List<Segment> markers = new ArrayList<>();
         List<Segment> others = new ArrayList<>();
         for (Block block : blocks) {
@@ -290,6 +315,7 @@ public final class AdFilterEngine {
                     }
                 }));
             }
+            // r212：整批探测加硬预算，到点就用已拿到的结果，剩余任务直接中断。
             long deadline = System.currentTimeMillis() + PROBE_BUDGET_MS;
             int used = 0;
             for (int i = 0; i < futures.size(); i++) {
@@ -313,6 +339,9 @@ public final class AdFilterEngine {
         }
     }
 
+    /** r357：基线取主块（总时长最长的块）已探测分片码率的中位数，主块探测不足 2 段时回退全量口径。
+     *  旧版取全部候选中位数：片头广告块候选排最前，探测预算内往往广告占多数（FTHT-214 实测 6 广告+3 正片），
+     *  中位数正好落在广告码率上，广告反而成了基线 → 全员漏判。 */
     private static double baseline(List<Segment> segments, Map<Integer, Block> blocks) {
         List<Double> values = new ArrayList<>();
         Block dominant = dominantBlock(blocks);
@@ -329,6 +358,11 @@ public final class AdFilterEngine {
     private static void decide(Map<Integer, Block> blocks, double baseline, float threshold, float lowRatio, int sample, boolean live, Map<Block, String> reasons, int cooldown) {
         double removedSeconds = 0;
         double highLine = 1.0 + threshold * 2.0;
+        // r357：结构性广告块判据（仅 VOD，无需探测即可命中）。国内拼接站常见形态：广告单独转码、
+        // 放在与正片不同的日期目录（FTHT-214 实测：广告 /20261009/RCP0FQBQ/9622kb/hls/ 仅 25.8s，
+        // 正片 /20261027/3Kx6h1bd/1500kb/hls/ 2400s+；广告码率只高 1.6~1.8 倍，纯码率判据在保守档
+        // highLine=2.0 必漏，且片头广告候选排最前、探测预算内广告占多数导致中位数基线=广告码率）。
+        // 判据：非主块 + 总时长 ≤ cooldown + 目录前缀与主块不同 + 至少 2 段 → 整块记结构证据。
         Block dominant = null;
         String dominantDir = null;
         Map<Block, Boolean> structural = new LinkedHashMap<>();
@@ -385,6 +419,7 @@ public final class AdFilterEngine {
                     clue = true;
                 }
                 if (Boolean.TRUE.equals(structural.get(block))) {
+                    // r357：结构证据（异目录小块）与 marker 同权重
                     segmentScore += 1.0;
                     clue = true;
                 }
@@ -412,6 +447,7 @@ public final class AdFilterEngine {
         }
     }
 
+    /** r357：主块 = 总时长最长的块（正片主体），广告块通常只有几十秒。 */
     private static Block dominantBlock(Map<Integer, Block> blocks) {
         Block dominant = null;
         double best = 0;
@@ -426,6 +462,7 @@ public final class AdFilterEngine {
         return dominant;
     }
 
+    /** r357：块目录前缀 = 多数分片 URI 去掉末段文件名后的目录；多数不足半数时返回 null。 */
     private static String dirPrefix(Block block) {
         Map<String, Integer> counts = new HashMap<>();
         String best = null;
@@ -450,6 +487,7 @@ public final class AdFilterEngine {
         return slash > 0 ? uri.substring(0, slash + 1) : null;
     }
 
+    /** r357：分片行与 KEY/MAP 的 URI 改写为绝对地址，代理清单不再携带相对路径。 */
     private static int absolutize(String[] lines, List<Segment> segments, String baseUrl) {
         int rewritten = 0;
         for (Segment segment : segments) {
@@ -471,6 +509,7 @@ public final class AdFilterEngine {
         return rewritten;
     }
 
+    /** r357：改写属性行里的 URI="…"（KEY 密钥、MAP init 段、MEDIA 渲染流），相对地址同样会打到本机 404。 */
     private static String absolutizeAttr(String line, String baseUrl) {
         try {
             Matcher matcher = ATTR_URI.matcher(line);

@@ -6,8 +6,11 @@ import android.os.LocaleList;
 
 import java.util.Locale;
 
-// AVBox 适配垫片：只提供 mpvplayer 包引用的去广告开关，AVBox 默认关闭
-// （HLS 播放列表不做广告段剥离，原样透传给 libmpv）。
+// AVBox 适配垫片：只提供 mpvplayer 包引用的去广告开关。
+// wencore 移植（r156）：改回真实开关（Prefers "adblock"，默认开），与 wencore 语义一致——
+// AdFilterEntry.route() 靠它放行，旧写法恒返回 false 会让整套去广代理成死代码。
+// 注意：同一开关也一路传给 MediaItem.setAdblock（mpv 侧），与 wencore 行为一致。
+// AVBox 暂无界面开关可改它，如需关闭入口后续再接设置页。
 // 移植扩展：wrapDisplay 供音乐 UI 的 BaseActivity 包裹语言/显示——
 // AVBox 自有语言体系不改，这里只做简繁语言透传（读 com.fongmi 侧自己的键）。
 public final class Setting {
@@ -27,10 +30,11 @@ public final class Setting {
     }
 
     public static boolean isAdblock() {
-        return false;
+        return com.github.catvod.utils.Prefers.getBoolean("adblock", true);
     }
 
     public static void putAdblock(boolean adblock) {
+        com.github.catvod.utils.Prefers.put("adblock", adblock);
     }
 
     /** 音乐 UI 语言包裹：读 原音乐壳 侧语言键（0 系统/1 简/2 繁），与 AVBox 语言互不影响。 */

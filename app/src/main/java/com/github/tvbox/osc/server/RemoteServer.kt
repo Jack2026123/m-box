@@ -7,6 +7,8 @@ import android.os.Environment
 import android.text.TextUtils
 import android.util.Base64
 
+import com.github.catvod.crawler.DebugLogStore
+import com.github.catvod.net.OkHttp
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.bean.VodInfo
@@ -15,6 +17,8 @@ import com.github.tvbox.osc.io.LocalSourceTree
 import com.github.tvbox.osc.net.OkGoHelper
 import com.github.tvbox.osc.net.Proxy
 import com.github.tvbox.osc.net.ProxyResponsePolicy
+import com.github.tvbox.osc.util.AdFilterEngine
+import com.github.tvbox.osc.util.AdFilterEntry
 import com.github.tvbox.osc.util.AppContextHolder
 import com.github.tvbox.osc.util.LOG
 import com.github.tvbox.osc.util.RegexUtils
@@ -125,6 +129,85 @@ class RemoteServer(port: Int, context: Context) : NanoHTTPD(port) {
     private fun nanoStatus(code: Int): NanoHTTPD.Response.Status =
         NanoHTTPD.Response.Status.lookup(code) ?: NanoHTTPD.Response.Status.INTERNAL_ERROR
 
+    /**
+     * wencore 移植（r156 server/process/AdFilter.java）：/adfilter?u=<base64url>。
+     * 拉一次原始清单 → 调 AdFilterEngine 过滤 → 把改写后的清单文本回给播放器。
+     * 分片地址只改成绝对地址，仍由播放器直连原 CDN，不存在二次代理带宽问题。
+     * 三层回退保证去广告绝不阻断播放：拉清单失败 → 302 回原地址直连；
+     * 响应不是 m3u8 → 302 直连；过滤抛异常 → 返回原始清单。
+     */
+    private fun handleAdFilter(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val encoded = session.parms["u"]
+        val target = if (encoded.isNullOrEmpty()) null else AdFilterEntry.unwrap(encoded)
+        if (target.isNullOrEmpty()) {
+            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.BAD_REQUEST, NanoHTTPD.MIME_PLAINTEXT, "bad url")
+        }
+        val hit = getAdFilterCached(target)
+        if (hit != null) {
+            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/vnd.apple.mpegurl", hit)
+        }
+        val headers = adFilterHeaders(session)
+        // r211：只请求一次。AVBox 的 OkHttp.string 失败返回 ""（不抛异常、不重试），
+        // 不会把一次性签名链接用光。
+        val playlist = try {
+            OkHttp.string(target, headers)
+        } catch (ignored: Throwable) {
+            ""
+        }
+        if (playlist.isBlank()) {
+            DebugLogStore.add("AdFilter", "拉清单失败，改 302 让播放器直连：" + target)
+            return adFilterRedirect(target)
+        }
+        // r209：很多聚合站清单地址会先 302 到校验 HTML 页，拿到的不是 m3u8，直接 302 让播放器自己跟随。
+        if (!looksLikePlaylist(playlist)) {
+            DebugLogStore.add("AdFilter", "响应不是 m3u8（疑似校验/跳转页），改 302 让播放器直连：" + playlist.trim().replace('\n', ' ').take(80))
+            return adFilterRedirect(target)
+        }
+        var text = playlist
+        var changed = false
+        try {
+            val result = AdFilterEngine.filter(playlist, target, headers)
+            if (result != null && result.text != null) {
+                text = result.text
+                changed = result.changed
+            }
+        } catch (e: Throwable) {
+            DebugLogStore.add("AdFilter", "过滤异常，回退原始清单：" + e)
+        }
+        // r212：只有过滤后确实变了才缓存，避免把原始清单钉在缓存里让下次也去不了广告。
+        if (changed) putAdFilterCached(target, text)
+        return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/vnd.apple.mpegurl", text)
+    }
+
+    /** r209：302 回原地址，让播放器绕过本机代理直连，保证去广绝不阻断播放。 */
+    private fun adFilterRedirect(target: String): NanoHTTPD.Response {
+        val response = NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.REDIRECT, NanoHTTPD.MIME_PLAINTEXT, "direct")
+        response.addHeader("Location", target)
+        return response
+    }
+
+    private fun looksLikePlaylist(text: String?): Boolean {
+        if (text == null) return false
+        val head = text.trim()
+        return head.startsWith("#EXTM3U") || head.contains("#EXTINF")
+    }
+
+    private fun adFilterHeaders(session: NanoHTTPD.IHTTPSession): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        try {
+            val raw = session.headers ?: return headers
+            for ((name, value) in raw) {
+                if (name == null || value == null) continue
+                val lower = name.lowercase()
+                if (lower == "user-agent" || lower == "referer" || lower == "origin" || lower == "cookie" || lower == "accept") {
+                    headers[name] = value
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        return headers
+    }
+
     private class ProxyBodyStream(private val delegate: InputStream, private val url: String?) : InputStream() {
 
         private var count = 0
@@ -220,6 +303,9 @@ class RemoteServer(port: Int, context: Context) : NanoHTTPD(port) {
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NOT_FOUND, NanoHTTPD.MIME_PLAINTEXT, "m3u8 slot not found")
                     }
                     return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/vnd.apple.mpegurl", content)
+                } else if (fileName.startsWith(AdFilterEntry.PATH)) {
+                    // wencore 移植（r156）：/adfilter?u=<base64url> —— 拉原始 m3u8、跑广告过滤、回改写后的清单。
+                    return handleAdFilter(session)
                 } else if (fileName.startsWith("/dash/")) {
                     val dashData = App.getInstance()?.getDashData()
                     try {
@@ -416,6 +502,29 @@ class RemoteServer(port: Int, context: Context) : NanoHTTPD(port) {
         @JvmStatic
         fun getM3u8Content(key: String?): String? {
             return if (key == null) null else m3u8Slots[key]
+        }
+
+        // r212：/adfilter 清单过滤结果缓存（60s/32 条）。同一地址再次请求（播放器重试、
+        // 切集回来、同线路重播）直接秒回，不再重跑一遍探测。
+        private val adFilterCache: MutableMap<String, Pair<String, Long>> = Collections.synchronizedMap(
+            object : LinkedHashMap<String, Pair<String, Long>>(16, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, Long>>): Boolean {
+                    return size > 32
+                }
+            })
+
+        private fun getAdFilterCached(key: String): String? {
+            val item = adFilterCache[key] ?: return null
+            if (System.currentTimeMillis() - item.second > 60_000L) {
+                adFilterCache.remove(key)
+                return null
+            }
+            return item.first
+        }
+
+        private fun putAdFilterCached(key: String, text: String) {
+            if (text.length > 512 * 1024) return
+            adFilterCache[key] = text to System.currentTimeMillis()
         }
 
         @JvmStatic

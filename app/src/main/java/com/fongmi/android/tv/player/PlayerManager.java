@@ -2,6 +2,7 @@ package com.fongmi.android.tv.player;
 
 import android.net.Uri;
 import android.text.TextUtils;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -61,6 +62,8 @@ public class PlayerManager implements ParseCallback {
     private long pendingStartPositionMs;
     private boolean danmakuEnabled;
     private boolean initTrack;
+    // r209：HLS 播放失败取证 + 绕开去广代理直连兜底
+    private boolean directRetried;
     private int retry;
     private int decode;
 
@@ -475,11 +478,70 @@ public class PlayerManager implements ParseCallback {
         TrackUtil.reset(player);
     }
 
+    // ===== r163：硬解失败记忆（同一编码硬解失败过一次，下次直接软解起播）=====
+    private static final String TAG = "PlayerManager";
+    private static final String PREF_HARD_FAIL = "exo_hard_fail_codecs";
+    private static final int HARD_FAIL_MAX = 8;
+
+    /** 当前视频轨的编码指纹（mime|codecs）；拿不到（mpv/未出画）返回 null。 */
+    private String codecKey() {
+        try {
+            if (player instanceof androidx.media3.exoplayer.ExoPlayer exo) {
+                androidx.media3.common.Format f = exo.getVideoFormat();
+                if (f == null || f.sampleMimeType == null) return null;
+                return f.sampleMimeType + "|" + (f.codecs == null ? "" : f.codecs);
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private java.util.List<String> hardFails() {
+        java.util.List<String> list = new java.util.ArrayList<>();
+        try {
+            String raw = com.github.catvod.utils.Prefers.getString(PREF_HARD_FAIL, "");
+            if (raw == null || raw.isEmpty()) return list;
+            for (String s : raw.split("\\n")) if (!s.trim().isEmpty()) list.add(s.trim());
+        } catch (Throwable ignored) {
+        }
+        return list;
+    }
+
+    private boolean knownHardFail(String key) {
+        return key != null && hardFails().contains(key);
+    }
+
+    private void rememberHardFail(String key) {
+        if (key == null) return;
+        try {
+            java.util.List<String> list = hardFails();
+            if (list.contains(key)) return;
+            list.add(key);
+            while (list.size() > HARD_FAIL_MAX) list.remove(0);
+            com.github.catvod.utils.Prefers.put(PREF_HARD_FAIL, String.join("\\n", list));
+            com.github.catvod.crawler.DebugLogStore.add(TAG, "硬解失败已记忆，下次同编码直接软解：" + key);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * r163：编码记忆命中就直接软解起播 —— 同一编码此前硬解失败过一次，这次不必再走「黑屏几秒再回退」。
+     */
+    private void autoDowngradeIfRemembered() {
+        if (retry > 0 || !isHard()) return;
+        String key = codecKey();
+        if (!knownHardFail(key)) return;
+        com.github.catvod.crawler.DebugLogStore.add(TAG, "编码记忆命中，改为软解起播：" + key);
+        retryDecode(PlayerEngine.SOFT);
+    }
+
     public void toggleDecode() {
         setDecode(isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD);
     }
 
     private void handleDecodeError(PlaybackException e) {
+        // r163：硬解失败先记下编码指纹（下次同编码直接软解），再按现有逻辑回退一次
+        if (isHard()) rememberHardFail(codecKey());
         if (++retry > 1) callback.onError(engine.getErrorMessage(e));
         else retryDecode(isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD);
     }
@@ -499,6 +561,44 @@ public class PlayerManager implements ParseCallback {
 
     private boolean isHard() {
         return decode == PlayerEngine.HARD;
+    }
+
+    private static String maskUrl(String url) {
+        if (TextUtils.isEmpty(url)) return "-";
+        int idx = url.indexOf('?');
+        return idx > 0 ? url.substring(0, idx) : url;
+    }
+
+    /**
+     * r209：致命错误时若当前地址是本机去广代理包装出来的（/adfilter?u=...），
+     * 说明很可能是代理拉清单失败/被反盗链挡了，这里改回原始地址直连重试一次。
+     * 只试一次，避免与 onPlayerError 形成循环。
+     */
+    private boolean retryDirectOnFatal() {
+        if (directRetried) return false;
+        String url = spec == null ? null : spec.getUrl();
+        if (TextUtils.isEmpty(url) || !url.contains(com.github.tvbox.osc.util.AdFilterEntry.PATH)) return false;
+        directRetried = true;
+        String raw = null;
+        try {
+            raw = com.github.tvbox.osc.util.AdFilterEntry.unwrap(Uri.parse(url).getQueryParameter("u"));
+        } catch (Throwable ignored) {
+        }
+        if (TextUtils.isEmpty(raw)) return false;
+        long position = 0;
+        try {
+            if (player != null) position = Math.max(0, player.getCurrentPosition());
+        } catch (Throwable ignored) {
+        }
+        com.github.catvod.crawler.DebugLogStore.add("PLAY", "致命错误，绕开去广代理直连重试：" + maskUrl(raw));
+        spec = PlaySpec.from(spec.getKey(), raw, spec.getHeaders(), spec.getMetadata());
+        try {
+            startCurrent(position);
+            return true;
+        } catch (Throwable e) {
+            Log.e(TAG, "直连重试失败", e);
+            return false;
+        }
     }
 
     private void onPlayTimeout() {
@@ -527,6 +627,7 @@ public class PlayerManager implements ParseCallback {
 
     public void start(PlaySpec spec, long timeout, long startPositionMs) {
         this.spec = spec;
+        directRetried = false;
         setMediaItem(timeout, startPositionMs);
     }
 
@@ -645,6 +746,8 @@ public class PlayerManager implements ParseCallback {
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) App.removeCallbacks(runnable);
             if (state == Player.STATE_READY) startPreloadIfReady();
+            // r163：出画后按「编码记忆」决定是否直接软解
+            if (state == Player.STATE_READY) autoDowngradeIfRemembered();
         }
 
         @Override
@@ -678,7 +781,11 @@ public class PlayerManager implements ParseCallback {
             switch (action) {
                 case DECODE -> handleDecodeError(e);
                 case RECOVERED -> notifyDanmakuSourceChanged();
-                case FATAL -> callback.onError(engine.getErrorMessage(e));
+                case FATAL -> {
+                    // r209：先尝试绕开去广代理直连一次，失败再按原逻辑报错
+                    if (retryDirectOnFatal()) return;
+                    callback.onError(engine.getErrorMessage(e));
+                }
             }
         }
     };

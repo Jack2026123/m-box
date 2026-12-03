@@ -26,6 +26,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
+import com.github.tvbox.osc.util.AdFilterEntry;
 
 import java.io.File;
 import java.util.Map;
@@ -125,6 +126,10 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
             getNoRefererHttpDataSourceFactory().setDefaultRequestProperties(NbReferer.withoutReferer(headers));
         }
         nbManifestHost = nbHost;
+        // wencore 移植（r156）：m3u8 改走本机过滤代理去广告。必须先算 nbHost（用原始地址）
+        // 再改写，否则 3.72 的 NB Referer 分流会拿到 127.0.0.1 的地址而失效。
+        // mpv 内核不走这里，切 mpv 等于绕过去播原地址、带广告（与 wencore 一致）。
+        mediaItem = AdFilterEntry.route(mediaItem);
         if (!libassPlaybackSession.isAvailable()) return defaultMediaSourceFactory.createMediaSource(mediaItem);
         LibassPlaybackSession.MediaComponents components = libassPlaybackSession.createMediaComponents(mediaItem, createDefaultExtractorsFactory());
         return new DefaultMediaSourceFactory(getDataSourceFactory(), components.extractorsFactory).setSubtitleParserFactory(components.subtitleParserFactory).createMediaSource(mediaItem);
