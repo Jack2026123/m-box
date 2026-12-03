@@ -6,6 +6,7 @@ import com.github.tvbox.osc.R
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.server.RemoteServer
+import com.github.tvbox.osc.util.FloatLog
 import com.github.tvbox.osc.util.LOG
 import com.github.tvbox.osc.util.LanguageManager
 import com.github.tvbox.osc.util.M3u8
@@ -48,6 +49,7 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
             return
         }
         cancelActive()
+        FloatLog.append("app", null, "m3u8 purify start url=" + url)
         val round = scope.launch {
             val content = try {
                 request(url, headers)
@@ -55,6 +57,7 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
                 throw e
             } catch (e: Exception) {
                 LOG.e("echo-m3u8请求错误1: " + e)
+                FloatLog.append("app", null, "m3u8 purify fetch error fallback url=" + url)
                 deliver { callback.startPlayUrl(url, headers) }
                 return@launch
             }
@@ -63,11 +66,23 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
                 return@launch
             }
             val forwardUrl = extractForwardUrl(url, content)
-            if (forwardUrl.isEmpty()) {
-                LOG.i("echo-m3u81-to-play")
-                processM3u8Content(url, content, headers)
-            } else {
-                fetchAndProcessForwardUrl(forwardUrl, headers, url)
+            // 修复 m3u8 净化卡死（净化无兜底）：processM3u8Content / fetchAndProcessForwardUrl
+            // 原先不在 try-catch 里，M3u8.purify 一旦抛异常协程直接死掉，回调一次都不走，播放器
+            // 永远收不到地址。包起来，异常时回落到播原地址（有广告也比黑屏强）。
+            try {
+                if (forwardUrl.isEmpty()) {
+                    LOG.i("echo-m3u81-to-play")
+                    processM3u8Content(url, content, headers)
+                } else {
+                    FloatLog.append("app", null, "m3u8 purify forward=" + forwardUrl)
+                    fetchAndProcessForwardUrl(forwardUrl, headers, url)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LOG.e("echo-m3u8净化异常回落原地址: " + e)
+                FloatLog.append("app", null, "m3u8 purify error fallback url=" + url + " err=" + e)
+                deliver { callback.startPlayUrl(url, headers) }
             }
         }
         activeJob = round
@@ -119,10 +134,12 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
         }
         if (purified == null || adCount == 0) {
             LOG.i("echo-m3u8内容解析：未检测到广告")
+            FloatLog.append("app", null, "m3u8 purify no ad, play original url=" + url)
             deliver { callback.startPlayUrl(url, headers) }
         } else {
             val key = RemoteServer.putM3u8Content(purified)
             val proxyUrl = ControlManager.get().getAddress(true) + "proxyM3u8?k=" + key
+            FloatLog.append("app", null, "m3u8 purify removed=" + adCount + " proxy=" + proxyUrl)
             deliver {
                 callback.onM3u8ProxyUrl(proxyUrl, url)
                 callback.startPlayUrl(proxyUrl, headers)
@@ -142,6 +159,7 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
             throw e
         } catch (e: Exception) {
             LOG.e("echo-重定向 m3u8 请求错误: " + e)
+            FloatLog.append("app", null, "m3u8 purify forward fetch error fallback=" + fallbackUrl)
             deliver { callback.startPlayUrl(fallbackUrl, headers) }
             return
         }
@@ -150,8 +168,20 @@ class M3u8PurifyUseCase(context: Context, private val callback: Callback) {
     }
 
     private fun getBasePath(url: String): String {
-        val parts = RegexUtils.getPattern("/").split(url)
-        return parts[0] + "/"
+        // 修复 basePath 是错的：旧实现只取 split("/")[0] + "/"，对 https 地址只会得到 "https:/"，
+        // M3u8.purify 拿它去 UriUtil.resolve 相对分片地址，解析出来的地址没有 host，净化后的列表
+        // 根本播不了。改成真正的目录基地址（scheme + host + 到最后一个 / 为止的路径），以 / 开头
+        // 的绝对路径分片和不以 / 开头的相对分片都能正确解析成完整 https 地址。
+        return try {
+            val u = URL(url)
+            val path = u.path ?: ""
+            val dir = if (path.contains("/")) path.substring(0, path.lastIndexOf('/') + 1) else "/"
+            val port = if (u.port != -1) ":" + u.port else ""
+            u.protocol + "://" + u.host + port + dir
+        } catch (e: Exception) {
+            val slash = url.lastIndexOf('/')
+            if (slash > 0) url.substring(0, slash + 1) else url
+        }
     }
 
     private fun resolveForwardUrl(baseUrl: String, line: String): String {

@@ -14,6 +14,7 @@ import com.github.tvbox.osc.player.PlaybackViewBridge
 import com.github.tvbox.osc.player.PlayerHelper
 import com.github.tvbox.osc.player.host.EngineTextureRenderViewFactory
 import com.github.tvbox.osc.player.state.PlayState
+import com.github.tvbox.osc.util.FloatLog
 import com.github.tvbox.osc.util.LOG
 import com.github.tvbox.osc.util.PermissionHelper
 import org.json.JSONObject
@@ -165,6 +166,7 @@ class PlayContainerViewBridge(private val container: PlayContainer) : PlaybackVi
     override fun playM3u8(url: String, headers: HashMap<String, String>?, gen: Int) {
         if (!container.scheduler.isParseResultCurrent(gen)) {
             LOG.i("echo-ignore stale m3u8 result")
+            FloatLog.append("app", null, "m3u8 gen stale drop gen=" + gen + " url=" + url)
             return
         }
         container.mController?.playM3u8(url, headers)

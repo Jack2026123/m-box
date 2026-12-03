@@ -344,6 +344,11 @@ class PlaybackStarter(private val host: Host) {
             goPlayUrl(target, headers)
             return
         }
+        // 修复 m3u8 净化卡死（代号静默丢弃）：直接播 m3u8（parse=0、不走解析）时 playUrlGeneration
+        // 从未同步过；之前播过要解析的片子、parseGeneration 涨了之后，PlayContainerViewBridge
+        // 的 isParseResultCurrent(gen) 就对不上，直接 return，播放器收不到地址。调 playM3u8 之前
+        // 先同步成当前代号，让直接播永远用最新代号；校验本身保留，解析结果的防旧逻辑不受影响。
+        playUrlGeneration = host.resolverCurrentGen()
         LOG.i("echo-playM3u8:" + target)
         host.view()?.playM3u8(target, headers, playUrlGeneration)
         host.setWebPlayUrl(target)
