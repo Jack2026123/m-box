@@ -585,11 +585,12 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
             // White fills are the light side — only they take the
             // 光感亮度 multiplier.
             val color = if (d < 0f) {
-                // 2.28boost: 暗面对比加强，刻面明暗立刻可读
-                shade.copy(alpha = htScaled(0.22f * t * (-d)))
+                // 2026-12-03: 暗面压淡——0.22 在高立体+高光感下成灰块，改 0.10 只留淡淡的面区分。
+                shade.copy(alpha = htScaled(0.10f * t * (-d)))
             } else {
-                // 2.28boost: 亮面高光提高
-                light.copy(alpha = htScaled(lightScaled(0.42f * t * d, lightFactor)))
+                // 2026-12-03: 亮面压淡——0.42 × 立体 1.3 × 光感 2.0 会顶到不透明白块（占左上 1/4），
+                // 改 0.16，上限约 0.42，只是一层透亮的面，不再盖住海报。
+                light.copy(alpha = htScaled(lightScaled(0.16f * t * d, lightFactor)))
             }
             val facet = Path().apply {
                 moveTo(center.x, center.y)
@@ -622,24 +623,24 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
                 nx = -nx
                 ny = -ny
             }
-            // White hairline (2px, offset 1px to the light side)
+            // White hairline (1.4px, offset 1px to the light side)
             // takes the 光感亮度 multiplier; the warm-gray hairline
             // is dropped with the shadow side.
-            // 2.28boost: 切光线更粗更亮，几何刻面边缘清晰
-            val lightLineAlpha = htScaled(lightScaled(0.28f * t, lightFactor))
+            // 2026-12-03: 切光线改细改淡——2.8px/0.28 在高光感下成亮白网格，改 1.4px/0.12 只留细细的面分界。
+            val lightLineAlpha = htScaled(lightScaled(0.12f * t, lightFactor))
             drawLine(
                 color = lightLine.copy(alpha = lightLineAlpha),
                 start = Offset(p0.x + nx * 1f, p0.y + ny * 1f),
                 end = Offset(p1.x + nx * 1f, p1.y + ny * 1f),
-                strokeWidth = 2.8f,
+                strokeWidth = 1.4f,
             )
-            // 2.28boost: 背光侧补一条极淡暗线，强化切面边界
-            val shadeLineAlpha = htScaled(0.14f * t)
+            // 2026-12-03: 背光暗线同步压淡，强化切面边界但不抢眼。
+            val shadeLineAlpha = htScaled(0.06f * t)
             drawLine(
                 color = shadeLine.copy(alpha = shadeLineAlpha),
                 start = Offset(p0.x - nx * 1f, p0.y - ny * 1f),
                 end = Offset(p1.x - nx * 1f, p1.y - ny * 1f),
-                strokeWidth = 1.6f,
+                strokeWidth = 1.0f,
             )
         }
     }
