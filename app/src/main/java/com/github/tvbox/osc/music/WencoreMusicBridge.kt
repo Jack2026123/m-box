@@ -102,9 +102,9 @@ object WencoreMusicBridge {
      */
     fun MusicSource.toWencoreSeat(): WencoreSource {
         val seat = if (kind == MusicSourceKind.MUSIC_FREE) {
-            WencoreSource.musicFreeFile(url.ifBlank { name }, name, "", version, code)
+            WencoreSource.musicFreeFile(name, name, "", version, code)
         } else {
-            WencoreSource.lx(url.ifBlank { name }, name, version, code)
+            WencoreSource.lx(name, name, version, code)
         }
         seat.id = id
         return seat
@@ -600,7 +600,7 @@ object WencoreMusicBridge {
     data class BridgeArtistEntry(val singer: BridgeSinger, val rawJson: String)
     data class BridgeArtistPage(val artists: List<BridgeArtistEntry>, val hasMore: Boolean)
     data class BridgeAlbumEntry(val album: BridgeAlbum, val rawJson: String)
-    data class BridgeAlbumPage(val albums: List<BridgeAlbumEntry>, val hasMore: Boolean)
+    data class BridgeMfAlbumPage(val albums: List<BridgeAlbumEntry>, val hasMore: Boolean)
 
     private fun WencoreMfBrowse.Tag.toBridge(): BridgeMfTag = BridgeMfTag(
         id = id.orEmpty(),
@@ -724,10 +724,10 @@ object WencoreMusicBridge {
         }
 
     /** MF 搜专辑（search type=album）。 */
-    suspend fun mfSearchAlbums(source: MusicSource, keyword: String, page: Int = 1): BridgeAlbumPage =
+    suspend fun mfSearchAlbums(source: MusicSource, keyword: String, page: Int = 1): BridgeMfAlbumPage =
         withContext(Dispatchers.IO) {
             val result = mfFacade(source).searchAlbums(keyword, page)
-            BridgeAlbumPage(
+            BridgeMfAlbumPage(
                 albums = result.albums.map { entry ->
                     BridgeAlbumEntry(album = entry.album.toBridge(), rawJson = entry.rawJson.orEmpty())
                 },
@@ -767,10 +767,10 @@ object WencoreMusicBridge {
         }
 
     /** MF 歌手专辑一页。 */
-    suspend fun mfArtistAlbums(source: MusicSource, artistRawJson: String, page: Int = 1): BridgeAlbumPage =
+    suspend fun mfArtistAlbums(source: MusicSource, artistRawJson: String, page: Int = 1): BridgeMfAlbumPage =
         withContext(Dispatchers.IO) {
             val result = mfFacade(source).artistAlbums(artistRawJson, page)
-            BridgeAlbumPage(
+            BridgeMfAlbumPage(
                 albums = result.albums.map { entry ->
                     BridgeAlbumEntry(album = entry.album.toBridge(), rawJson = entry.rawJson.orEmpty())
                 },
