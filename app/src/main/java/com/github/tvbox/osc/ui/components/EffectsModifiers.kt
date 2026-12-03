@@ -547,7 +547,6 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
     val t = s
     val cx = w / 2f
     val cy = h / 2f
-    val light = Color.White
     val shade = ReliefWarmGray
     // Light direction (top-left), normalized.
     val invSqrt2 = 0.70710678f
@@ -579,18 +578,14 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
             dx /= len
             dy /= len
             val d = dx * lx + dy * ly
-            // 2026-10-25: dark-side faces return at faint 0.15 warm
-            // gray for contrast (user-approved; the 2026-10-24
-            // removal is lifted for face tones only, no drop shadow).
-            // White fills are the light side — only they take the
-            // 光感亮度 multiplier.
+            // 2026-10-25: dark-side faces return at faint warm gray
+            // for contrast (face tones only, no drop shadow).
+            // 2026-12-03: 白色全去掉——亮面不再画白面，只留背光侧淡淡的暖灰面做区分；
+            // 刻面只剩细细的面分界，不再有任何白色块。
             val color = if (d < 0f) {
-                // 2026-12-03: 暗面压淡——0.22 在高立体+高光感下成灰块，改 0.10 只留淡淡的面区分。
                 shade.copy(alpha = htScaled(0.10f * t * (-d)))
             } else {
-                // 2026-12-03: 亮面压淡——0.42 × 立体 1.3 × 光感 2.0 会顶到不透明白块（占左上 1/4），
-                // 改 0.16，上限约 0.42，只是一层透亮的面，不再盖住海报。
-                light.copy(alpha = htScaled(lightScaled(0.16f * t * d, lightFactor)))
+                Color.Transparent
             }
             val facet = Path().apply {
                 moveTo(center.x, center.y)
@@ -600,9 +595,8 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
             }
             drawPath(facet, color)
         }
-        // Cut hairlines: for each edge, one 1px light line 0.5px to
-        // the light side and one 1px shade line 0.5px to the other.
-        val lightLine = light
+        // Cut hairlines: only one 1px shade line 0.5px to the dark side
+        // (the white light-side line is removed, 2026-12-03).
         val shadeLine = shade
         val edges = mutableListOf<Pair<Offset, Offset>>()
         for (p in perimeter) edges.add(center to p)
@@ -623,17 +617,7 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
                 nx = -nx
                 ny = -ny
             }
-            // White hairline (1.4px, offset 1px to the light side)
-            // takes the 光感亮度 multiplier; the warm-gray hairline
-            // is dropped with the shadow side.
-            // 2026-12-03: 切光线改细改淡——2.8px/0.28 在高光感下成亮白网格，改 1.4px/0.12 只留细细的面分界。
-            val lightLineAlpha = htScaled(lightScaled(0.12f * t, lightFactor))
-            drawLine(
-                color = lightLine.copy(alpha = lightLineAlpha),
-                start = Offset(p0.x + nx * 1f, p0.y + ny * 1f),
-                end = Offset(p1.x + nx * 1f, p1.y + ny * 1f),
-                strokeWidth = 1.4f,
-            )
+            // 2026-12-03: 白色切光线已去掉，只留背光侧一条极淡暗线做面分界。
             // 2026-12-03: 背光暗线同步压淡，强化切面边界但不抢眼。
             val shadeLineAlpha = htScaled(0.06f * t)
             drawLine(
