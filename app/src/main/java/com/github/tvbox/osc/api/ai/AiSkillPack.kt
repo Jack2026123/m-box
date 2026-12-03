@@ -148,7 +148,9 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
         return total
     }
 
-    /** 拼进 system prompt 前面的技能包块（全部已启用的，最新上传的排最前面）；未上传或全关时返回空串。字数不设上限：上传多少就用多少。 */
+    /** 拼进 system prompt 前面的技能包块（全部已启用的，最新上传的排最前面）；未上传或全关时返回空串。
+     *  每包取前 60,000 字（全文路径）；被截断时把校验门禁（validators/gates.md）那一段
+     *  追加在末尾补回（门禁最要紧，截断不能先丢它）。 */
     fun systemPrefix(context: Context?): String {
         val ctx = context ?: appContext() ?: return CORE_RULES
         ensureBundled(ctx)
@@ -167,9 +169,32 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
             }
             if (text.isBlank()) continue
             sb.append("\n===== 技能包：").append(e.name).append(" =====\n").append(text.take(60000))
+            // 3.73 O1：被截断时把 gates 段追加补回（截断先丢 gates/策略，门禁不能丢）。
+            if (text.length > 60000) {
+                val gates = extractGatesSection(text)
+                if (gates.isNotBlank()) {
+                    sb.append("\n【以下为校验门禁（全文被截断后补回，写源/修源必须遵守）】\n").append(gates.take(8000))
+                }
+            }
         }
         sb.append("\n【技能包结束】\n")
         return sb.toString()
+    }
+
+    // 3.73 O1：从技能包全文里抠出 validators/gates.md 那一段（按 "===== …gates.md ====="
+    // 头取到下一个 "=====" 头为止），供 systemPrefix 截断后补回。
+    private fun extractGatesSection(fullText: String): String {
+        val start = fullText.indexOf("gates.md")
+        if (start < 0) return ""
+        val headStart = fullText.lastIndexOf("=====", start)
+        var bodyStart = start
+        if (headStart >= 0) {
+            val nl = fullText.indexOf("\n", headStart)
+            if (nl >= 0) bodyStart = nl + 1
+        }
+        val nextHead = fullText.indexOf("\n=====", bodyStart + 1)
+        val end = if (nextHead >= 0) nextHead else fullText.length
+        return fullText.substring(bodyStart, end).trim()
     }
 
     /** 无 Context 调用（AiRepair / 建源工坊的 callChat 走这里）：用 Application 实例读技能包。 */
@@ -177,7 +202,8 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
 
     /**
      * 2.23 技能包步骤整合：按站点特征分诊（SKILL.md 第 7 节模块加载矩阵），只加载匹配的模块。
-     * 信号来自站点 URL + 侦察到的首页内容；分诊不到任何模块时返回空，由 systemPrefixFor 回落到全文。
+     * 分诊不到任何模块时仍拼必载模块（skill + schemas + gates + skeleton + agent_workflow），
+     * 不回落全文；只有包里没有 skill.md 时 systemPrefixFor 才回落到全文 systemPrefix()。
      */
     fun selectModules(siteUrl: String, recon: String): List<String> {
         val hay = (siteUrl + "\n" + recon).lowercase()
@@ -198,7 +224,8 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
         if (hit("__next_f")) picked.add("rsc_flight")
         if (hit("playerconfig.js", "player/api.php", "customstrdecode")) picked.add("encrypted_iframe")
         if (hit("enc:true", "parameteriv", "cryptojs")) picked.add("encrypted_api")
-        if (hit("just a moment", "滑动验证", "/_waf/", "cf-chl")) picked.add("shield_routing")
+        // 3.73 R8：盾类信号补 Turnstile（Cloudflare 新版验证）与挑战页特征。
+        if (hit("just a moment", "滑动验证", "/_waf/", "cf-chl", "turnstile", "challenges.cloudflare.com", "cf-turnstile", "人机验证")) picked.add("shield_routing")
         if (hit("huadong", "slidebox")) picked.add("slider_huadong")
         if (hit("play_data", "pako", "inflateraw")) picked.add("compressed_payload")
         if (hit("eval(function(p,a,c,k,e,d)")) picked.add("js_unpack")
@@ -208,6 +235,9 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
         if (hit("vod_tag")) picked.add("folder_routing")
         if (hit("localproxy", "proxypic")) picked.add("proxy_network")
         if (hit("vite_base_url", "parameterkey", "id=\"app\"")) picked.add("api_spa")
+        // 3.73 R8：非影视源（小说/漫画/音乐）分诊——以前 nonvideo 模板永远加不进 wanted。
+        // 只用较明确的信号（通用词 live/read/book 不用，易误伤影视站）。
+        if (hit("novel", "小说", "网文", "comic", "manhua", "manhwa", "漫画", "biquge", "qidian", "音乐", "music")) picked.add("nonvideo")
         return picked
     }
 
@@ -227,7 +257,11 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
                     while (entry != null) {
                         val name = entry.name
                         if (!entry.isDirectory) {
-                            val lower = name.lowercase()
+                            // 3.73 R1：条目名前补一个前导 "/" 再匹配——原先规则全是
+                            // contains("/strategies/…") 这类带前导斜杠的写法，根目录结构
+                            // 的 zip（strategies/… 直接在根下）会静默丢掉除 skill.md 外
+                            // 的全部模块；补 "/" 后根目录与带父目录两种结构都能命中。
+                            val lower = ("/" + name).lowercase()
                             val content = zin.readBytes().toString(Charsets.UTF_8).replace("\r\n", "\n")
                             if (content.isNotBlank()) {
                                 when {
@@ -279,6 +313,8 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
      * 2.38 完整工坊 read_skill：Agent 按需读一个技能模块。
      * 参数是模块 key（如 maccms_mytheme_code、maccms_example、onenav_directory、agent_workflow）
      * 或路径片段（如 templates/code/maccms_mytheme.py）；找不到返回空串。
+     * 3.73 R2：第三级回退只按模块头的条目路径匹配（"===== <zip 内路径> ====="），
+     * 不再按正文内容匹配——旧逻辑里查询词恰好出现在某模块正文里就会读错模块。
      */
     fun readModule(context: Context?, keyOrPath: String): String {
         if (context == null) return ""
@@ -293,7 +329,10 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
                 if (k.lowercase().contains(lower)) return v
             }
             for ((_, v) in modules) {
-                if (v.contains(q)) return v
+                for (line in v.lineSequence()) {
+                    val t = line.trim()
+                    if (t.startsWith("=====") && t.lowercase().contains(lower)) return v
+                }
             }
             ""
         } catch (ignored: Throwable) {
@@ -303,7 +342,9 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
 
     /**
      * 2.23 按站点分诊拼技能包：SKILL.md + schemas + gates.md 必载，再拼匹配模块的文本；
-     * 分诊不到任何模块、或包里没有模块结构时回落到全文 systemPrefix()。
+     * 分诊不到任何模块时仍拼必载模块（不回落全文）；只有包里没有 skill.md 时才回落全文。
+     * 3.73 R8：Nuxt 站同时是 API/SPA 站，按技能包矩阵再加 api_spa 模板；
+     * 非影视源（小说/漫画/音乐）加 nonvideo 模板（以前永远加不进 wanted）。
      */
     fun systemPrefixFor(context: Context?, siteUrl: String, recon: String): String {
         val ctx = context ?: appContext() ?: return CORE_RULES
@@ -320,7 +361,20 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
         if (picked.contains("onenav")) wanted.add("onenav_directory")
         if (picked.contains("applecms_api")) { wanted.add("applecms_api"); wanted.add("api_spa_doc"); wanted.add("api_spa_code") }
         if (picked.contains("api_spa")) { wanted.add("api_spa_doc"); wanted.add("api_spa_code") }
-        if (picked.contains("nuxt_devalue_api")) wanted.add("nuxt_devalue_api")
+        if (picked.contains("nuxt_devalue_api")) { wanted.add("nuxt_devalue_api"); wanted.add("api_spa_doc"); wanted.add("api_spa_code") }
+        if (picked.contains("rsc_flight")) wanted.add("rsc_flight")
+        if (picked.contains("encrypted_iframe")) wanted.add("encrypted_iframe")
+        if (picked.contains("encrypted_api")) wanted.add("encrypted_api")
+        if (picked.contains("shield_routing")) wanted.add("shield_routing")
+        if (picked.contains("slider_huadong")) wanted.add("slider_huadong")
+        if (picked.contains("compressed_payload")) wanted.add("compressed_payload")
+        if (picked.contains("js_unpack")) wanted.add("js_unpack")
+        if (picked.contains("hls_localproxy")) wanted.add("hls_localproxy")
+        if (picked.contains("domain_release")) wanted.add("domain_release")
+        if (picked.contains("resilience")) wanted.add("resilience")
+        if (picked.contains("folder_routing")) wanted.add("folder_routing")
+        if (picked.contains("proxy_network")) wanted.add("proxy_network")
+        if (picked.contains("nonvideo")) { wanted.add("nonvideo_doc"); wanted.add("nonvideo_code") }
         if (picked.contains("rsc_flight")) wanted.add("rsc_flight")
         if (picked.contains("encrypted_iframe")) wanted.add("encrypted_iframe")
         if (picked.contains("encrypted_api")) wanted.add("encrypted_api")
@@ -457,7 +511,9 @@ vod_id 去重；相对 URL 用 urljoin；选择器以实测命中为准，class 
                 while (entry != null) {
                     val name = entry.name
                     if (!entry.isDirectory) {
-                        val lower = name.lowercase()
+                        // 3.73 R1：与 moduleTexts 同款，条目名前补前导 "/" 再定优先级，
+                        // 根目录结构的 zip 里模板代码不再掉到优先级 6。
+                        val lower = ("/" + name).lowercase()
                         val prio = when {
                             lower == "skill.md" || lower.endsWith("/skill.md") -> 0
                             (lower.contains("/templates/code/") || lower.contains("/templates/lib/")) && lower.endsWith(".py") -> 1

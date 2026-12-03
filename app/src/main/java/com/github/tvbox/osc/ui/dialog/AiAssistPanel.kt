@@ -451,7 +451,7 @@ private class AiSkillPackDialog(private val context: Context) {
         val pad = dp(context, 12)
         root.setPadding(pad, pad, pad, pad)
 
-        val skillDescView = bodyView(context, "可以上传好几个 py 写源技能包（zip / md / txt / py），写源和修源时模型会把已启用的都读一遍再写，上传多少就用多少（5M 以内的包都行）。zip 按 SKILL.md → 模板代码 → Schema → 模板文档 → 策略 → 校验器 → 归档的顺序取。")
+        val skillDescView = bodyView(context, "可以上传好几个 py 写源技能包（zip / md / txt / py）。建源按站点分诊只加载匹配模块；修源时每包最多用前 60,000 字（超了会把校验门禁那一段补回末尾）；上传不设大小限制。zip 按 SKILL.md → 模板代码 → Schema → 模板文档 → 策略 → 校验器 → 归档的顺序取。")
         skillDescView.setTextColor(ViewTheme.onSurfaceArgb(context))
         root.addView(skillDescView)
         val skillSummaryView = TextView(context)
@@ -811,10 +811,13 @@ private class AiSourceListDialog(private val context: Context) {
                         repairedJson = repaired
                         repairResultView.text = repaired.take(800)
                         overwriteButton.isEnabled = true
-                        AiTaskBoard.log("修复完成：检查无误后点通过并覆盖")
+                        // 3.73 H1：逐轮复测报告（哪轮得分最高、为什么采纳它）记进日志。
+                        val report = AiRepair.lastRepairReport
+                        AiTaskBoard.log("修复完成：检查无误后点通过并覆盖" + if (report.isNotEmpty()) "（" + report + "）" else "")
                     },
                     onFailure = { e ->
-                        AiTaskBoard.log("修复失败：" + (e.message ?: e.javaClass.simpleName))
+                        val report = AiRepair.lastRepairReport
+                        AiTaskBoard.log("修复失败：" + (e.message ?: e.javaClass.simpleName) + if (report.isNotEmpty()) "（" + report + "）" else "")
                     },
                 )
             }
@@ -843,7 +846,9 @@ private class AiSourceListDialog(private val context: Context) {
             AiTaskBoard.log("静态校验未通过：" + keyError)
             return
         }
-        val message = AiRepair.applyRepairedToLocalConfig(configPath, repaired) ?: "写回返回为空"
+        // 3.73 R6：把修源开始时读入内存的该源快照传进去，写回前比对磁盘内容——
+        // 配置中途被外部改过时拒绝写回（修旧版盖新版）。
+        val message = AiRepair.applyRepairedToLocalConfig(configPath, repaired, site.json) ?: "写回返回为空"
         AiTaskBoard.log(message)
         if (message.startsWith("已写回")) {
             repairedJson = null
@@ -901,6 +906,22 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
         agentCancelled = false
         // 2.47：建新沙箱时清理历史沙箱，只保留最近 3 个，避免累积撑大 App
         cleanupOldWorkshops(3)
+        return dir
+    }
+
+    /**
+     * 3.73 R3：失败产物（_未验证.py / _未通过_第N轮.py）隔离目录。
+     * 以前直接写进用户选定的目标文件夹（即扫源目录），用户按提示“去本地源扫一次”
+     * 会把失败源当正常源扫进来。现在改存本次工坊沙箱 ai_workshop/<jobId>/（沙箱
+     * 不在扫源目录里），用户仍能按日志里的路径打开复制内容反馈；沙箱建新源时才清理，
+     * 最近 3 个保留。
+     */
+    private fun failedProductDir(): File {
+        val dir = agentWorkDir ?: File(context.cacheDir, "ai_workshop_failed")
+        try {
+            if (!dir.exists()) dir.mkdirs()
+        } catch (ignored: Throwable) {
+        }
         return dir
     }
 
@@ -1316,23 +1337,17 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
             val skillPrefix = AiSkillPack.systemPrefixFor(context, siteUrl, recon)
             // 2.46：一律 AI 驱动。配了模型就让 Agent 看真实 HTML 写源，
             // 不按主题套模板（模板是猜的结构，对不上就 0 条，且主题无穷尽追不上）。
+            // 3.73 O2：未配模型的 else 分支已死——onGenerate 开头（未配模型直接 return）
+            // 已拦住，走到这里必然已配模型，不再留不可达分支。
             var code: String
-            if (AiConfig.isConfigured()) {
-                AiTaskBoard.log(
-                    "AI 写源：Agent 看本站真实 HTML 片段（首页/分类/详情/播放抽样）写源，" +
-                        "写完自动真跑六接口验证，失败带证据自修"
-                )
-                profileJson = profileFromRecon(siteUrl, recon)
-                profile = profileJson
-                val skillPrefix = AiSkillPack.systemPrefixFor(context, siteUrl, recon)
-                val seed = seedPy(siteUrl, siteName, recon)
-                code = generateWithAgent(seed, profileJson, profile, recon, skillPrefix, siteUrl, siteName)
-            } else {
-                AiTaskBoard.log("未配 AI 模型：无法 AI 写源，生成起点骨架（配模型后可让 AI 按真实网页写源）")
-                profileJson = profileFromRecon(siteUrl, recon)
-                profile = profileJson
-                code = seedPy(siteUrl, siteName, recon)
-            }
+            AiTaskBoard.log(
+                "AI 写源：Agent 看本站真实 HTML 片段（首页/分类/详情/播放抽样）写源，" +
+                    "写完自动真跑六接口验证，失败带证据自修"
+            )
+            profileJson = profileFromRecon(siteUrl, recon)
+            profile = profileJson
+            val seed = seedPy(siteUrl, siteName, recon)
+            code = generateWithAgent(seed, profileJson, profile, recon, skillPrefix, siteUrl, siteName)
             newWorkshopDir(siteUrl)
             AiTaskBoard.setProgress(60, "模型已生成，静态校验…")
             var repairRound = 0
@@ -1351,13 +1366,14 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
                     if (runResult.first) break
                     // 3.9：引擎问题不是源的问题，别让 AI 去改选择器（越改越错）。
                     // 直接把原因摆出来，保存一份源码就收工。
-                    if (runReport.startsWith("__ENGINE__")) {
-                        val reason = runReport.removePrefix("__ENGINE__")
-                        AiTaskBoard.log("无法真跑验证：" + reason)
-                        AiTaskBoard.log("源码已生成（未真跑验证），保存到目标文件夹")
+                    if (runReport.startsWith("__ENGINE__") || runReport.startsWith("__UNVERIFIED__")) {
+                        val unverified = runReport.startsWith("__UNVERIFIED__")
+                        val reason = runReport.removePrefix(if (unverified) "__UNVERIFIED__" else "__ENGINE__")
+                        AiTaskBoard.log(if (unverified) "播放直链无法验证：" + reason else "无法真跑验证：" + reason)
+                        AiTaskBoard.log("源码已生成（未真跑验证），保存到隔离目录（不会被本地源扫描收录）")
                         AiTaskBoard.setProgress(100, "已生成（未验证）")
                         val engineName = autoName(siteUrl).replace(Regex("[/\\\\:*?<>|]"), "_")
-                        val engineFile = File(selectedDir, engineName + "_未验证.py")
+                        val engineFile = File(failedProductDir(), engineName + "_未验证.py")
                         try {
                             AiRepair.writeAtomic(engineFile.absolutePath, code)
                             AiTaskBoard.log("可运行源码已存：" + engineFile.absolutePath)
@@ -1375,10 +1391,9 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
                 if (!AiConfig.isConfigured() || repairRound >= maxRepair) {
                     // 2.47：熔断也保存最后一版源码（标注未通过），方便用户复制内容
                     // 给 AI 或人工诊断，而不是只留一句日志什么都看不到。
-                    AiTaskBoard.log("已修 " + repairRound + " 轮仍未通过，仍保存最后一版源码到目标文件夹供诊断")
-                    // 存到用户选的目标文件夹（如"海豚湾"），不是沙箱，方便用户打开复制内容反馈
+                    AiTaskBoard.log("已修 " + repairRound + " 轮仍未通过，仍保存最后一版源码到隔离目录供诊断（不会被本地源扫描收录）")
                     val diagName = autoName(siteUrl).replace(Regex("[/\\\\:*?<>|]"), "_")
-                    val diagFile = File(selectedDir, diagName + "_未通过_第" + repairRound + "轮.py")
+                    val diagFile = File(failedProductDir(), diagName + "_未通过_第" + repairRound + "轮.py")
                     val diagCode = if (code.contains("class Spider")) code else lastStaticOk.ifEmpty { code }
                     try {
                         AiRepair.writeAtomic(diagFile.absolutePath, diagCode)
@@ -1400,7 +1415,7 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
                 val zeroList = lastError.contains("0 条") || lastError.contains("0条") || lastError.contains("真跑")
                 val fixSystem = "你是影视源爬虫修复助手。只输出修复后的完整 Python，不要解释、不要 markdown。" +
                     "硬性：必须保留 class Spider(Spider) 与全部接口，禁止删除类。" +
-                    "路由与选择器只用侦察摘要/画像里的真实 href，禁止套用任何模板路由；画像里写'未知'的先 fetch_url 查真实地址再改。" +
+                    "路由与选择器以侦察摘要/画像里的真实 href 为准，模板路由只作结构参考、须经侦察核实；画像里写'未知'的先 fetch_url 查真实地址再改。" +
                     (if (zeroList) "真跑无数据：只改列表/分类 URL 与选择器，让 list 非空；不要输出空骨架。" else "只改出错处。")
                 val fixUser = "站点地址：$siteUrl\n站点画像：\n" + (if (profileJson.isNotEmpty()) profileJson else profile) +
                     "\n侦察摘要：\n$recon\n技能包路由提示：\n" + skillRouteHints(recon) +
@@ -1451,7 +1466,9 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
 
     /**
      * 2.23 六接口回归（SKILL.md 第 1 节）：依次真跑首页、推荐、分类、详情、搜索、播放；
-     * 门是首页 + 详情 + 播放直链，分类与搜索只记结果、不拦保存（个别站这两个接口本身就是坏的）。
+     * 门是首页 + 分类 + 详情 + 搜索 + 播放直链（3.73 R4：分类/搜索 0 条也拦保存——
+     * 以前只记结果不拦，一个分类/搜索全坏的源会被当“通过”保存；播放直链除字符串
+     * 后缀外还要真探一次 HEAD/Range，探不通标 __UNVERIFIED__ 而非判死）。
      */
     private fun validateRun(py: String): Pair<Boolean, String> {
         val tmp = File(context.cacheDir, "ai_validate_" + System.currentTimeMillis() + ".py")
@@ -1539,6 +1556,8 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
             if (firstTid.isNotEmpty()) {
                 val categoryCount = listSize(safeCall { spider.categoryContent(firstTid, "1", false, null) })
                 report.append("，分类 ").append(categoryCount).append(" 条")
+                // 3.73 R4：分类 0 条拦保存（以前只记结果，一个分类全坏的源会被当“通过”保存）。
+                if (categoryCount <= 0) return Pair(false, report.toString())
             } else {
                 report.append("，分类未取到")
             }
@@ -1552,6 +1571,8 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
             if (firstName.isNotEmpty()) {
                 val searchCount = listSize(safeCall { spider.searchContent(firstName, false) })
                 report.append("，搜索 ").append(searchCount).append(" 条")
+                // 3.73 R4：搜索 0 条拦保存（同分类）。
+                if (searchCount <= 0) return Pair(false, report.toString())
             }
             val playFrom = detailVod.optString("vod_play_from").orEmpty()
             val playUrl = detailVod.optString("vod_play_url").orEmpty()
@@ -1569,6 +1590,10 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
             }
             if (directUrl.isEmpty()) return Pair(false, report.append("，播放未返回地址").toString())
             if (!isDirectMediaUrl(directUrl)) return Pair(false, report.append("，播放仍是播放页，未解析出直链（").append(directUrl.take(80)).append("）").toString())
+            // 3.73 R4：直链真探一次——字符串后缀判过不等于真能播。
+            val probe = verifyDirectUrl(directUrl)
+            if (probe.startsWith("__UNVERIFIED__")) return Pair(false, "__UNVERIFIED__" + probe.removePrefix("__UNVERIFIED__"))
+            if (probe.isNotEmpty()) return Pair(false, report.append("，播放直链已死（").append(probe).append("）").toString())
             report.append("，播放直链 OK")
             return Pair(true, report.toString())
         } finally {
@@ -1603,20 +1628,23 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
                 "from bs4 import BeautifulSoup 重新解析。"
         }
 
-        // 3. 缺模块：只查常见且环境里确实没有的，避免误判
+        // 3. 缺模块：只查常见且环境里确实没有的，避免误判。
+        // 3.73 R5：pyquery 例外——pyramid/build.gradle.kts 里明明装了 pyquery==2.0.2，
+        // 禁它不是因为“没有这个模块”，而是写源统一只用 bs4 一种解析方式（便于校验与维护）；
+        // lxml 的“不稳定会静默失败”仍是未证实的断言，需真机验证，这里不动禁令。
         val risky = mapOf(
-            "cloudscraper" to "cloudscraper（Cloudflare 绕过），请改用 requests + 真实 UA",
-            "selenium" to "selenium（浏览器自动化），本环境不支持",
-            "playwright" to "playwright（浏览器自动化），本环境不支持",
-            "pyquery" to "pyquery，请改用 BeautifulSoup",
-            "scrapy" to "scrapy 框架，本环境只支持单文件 Spider",
-            "pandas" to "pandas，本环境未内置",
-            "numpy" to "numpy，本环境未内置",
+            "cloudscraper" to "cloudscraper（Cloudflare 绕过），请改用 requests + 真实 UA。环境里没有这个模块，真跑必然失败。",
+            "selenium" to "selenium（浏览器自动化），本环境不支持。环境里没有这个模块，真跑必然失败。",
+            "playwright" to "playwright（浏览器自动化），本环境不支持。环境里没有这个模块，真跑必然失败。",
+            "pyquery" to "pyquery——写源统一用 BeautifulSoup 解析，pyquery 不在白名单里（环境里其实装了 pyquery==2.0.2）。请改用 BeautifulSoup。",
+            "scrapy" to "scrapy 框架，本环境只支持单文件 Spider。环境里没有这个模块，真跑必然失败。",
+            "pandas" to "pandas，本环境未内置。环境里没有这个模块，真跑必然失败。",
+            "numpy" to "numpy，本环境未内置。环境里没有这个模块，真跑必然失败。",
         )
         for ((mod, why) in risky) {
             val hit = Regex("""(^|\n)\s*(from\s+""" + Regex.escape(mod) + """|import\s+""" + Regex.escape(mod) + """)\b""")
                 .containsMatchIn(py)
-            if (hit) return "源码依赖 $why。环境里没有这个模块，真跑必然失败。"
+            if (hit) return "源码依赖 $why"
         }
         return null
     }
@@ -1629,6 +1657,56 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
         if (media.any { lower.contains(it) }) return true
         if (lower.contains("m3u8") || lower.contains("mime=video")) return true
         return false
+    }
+
+    /**
+     * 3.73 R4：播放直链真探——Range GET 取前 2KB 验一次。
+     * 返回 "" 表示探通；返回 "__UNVERIFIED__原因" 表示探不通但不判死（网络异常、403、
+     * 5xx——海外 IP 下个别站 HEAD/Range 可能失败，手机上可能能播，走 _未验证.py 分支）；
+     * 返回其他文本表示直链明确已死（404/410、m3u8 正文里没有 #EXTM3U）。
+     */
+    private fun verifyDirectUrl(url: String): String {
+        val lower = url.lowercase()
+        val isM3u8 = lower.contains(".m3u8") || lower.contains("m3u8")
+        return try {
+            val request = okhttp3.Request.Builder().url(url)
+                .addHeader("Range", "bytes=0-2047")
+                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                .get().build()
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            client.newCall(request).execute().use { response ->
+                val code = response.code
+                if (code == 404 || code == 410) return "HTTP $code"
+                if (code == 403 || code >= 500) return "__UNVERIFIED__直链探活返回 HTTP $code（可能是防盗链/海外 IP 被拦，手机上可能能播）"
+                if (code !in 200..299 && code != 206) return "__UNVERIFIED__直链探活返回 HTTP $code"
+                if (isM3u8) {
+                    // 读前 2KB 验 #EXTM3U（不用 readNBytes，那是 API 33+，minSdk 24）。
+                    val head = try {
+                        val stream = response.body?.byteStream()
+                        if (stream == null) "" else {
+                            val buf = ByteArray(2048)
+                            var read = 0
+                            var n = stream.read(buf, 0, buf.size)
+                            while (n > 0) {
+                                read += n
+                                if (read >= buf.size) break
+                                n = stream.read(buf, read, buf.size - read)
+                            }
+                            String(buf, 0, read, Charsets.UTF_8)
+                        }
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
+                    if (!head.contains("#EXTM3U")) return "m3u8 正文里没有 #EXTM3U，不是有效播放列表"
+                }
+                ""
+            }
+        } catch (e: Throwable) {
+            "__UNVERIFIED__直链探活网络异常（" + (e.message ?: e.javaClass.simpleName) + "），可能是海外 IP 探不通，手机上可能能播"
+        }
     }
 
     /**
@@ -1893,7 +1971,7 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
             sandboxFile("source.py")?.writeText(seed, Charsets.UTF_8)
         } catch (ignored: Throwable) {
         }
-        val genSystem = "你是影视源爬虫编写助手。核心原则：**以侦察摘要里本站真实 HTML 片段为准写选择器，禁止套用任何固定模板的 class 名**。" +
+        val genSystem = "你是影视源爬虫编写助手。核心原则：**以侦察摘要里本站真实 HTML 片段为准写选择器；模板只提供结构参考，选择器/路由/字段必须以侦察实测为准**。" +
             "不同站的列表 class、详情路由、播放结构都不同（可能是 stui-vodlist__box、module-poster-item、module-card-item、myui-vodlist__thumb，或完全自定义的 class）——" +
             "侦察摘要的『列表 class』『详情路由』『分类路由』『XX页片段』就是本站真实结构，照它写；片段里没有的 class 不要凭空编。" +
             "\n【最重要的一条】侦察摘要末尾有『结构核对 x/7』，这是写源前必须补齐的清单：" +
@@ -1912,7 +1990,7 @@ private class AiWorkshopDialog(private val context: Context, private val presetU
             "解析库只用 requests + BeautifulSoup（from bs4 import BeautifulSoup），**不要用 lxml/etree**（本环境 lxml 不稳定会静默失败导致 0 条）。" +
             "抓取必须带完整 headers：User-Agent（真实浏览器 UA）+ Referer=首页 + Accept-Language。" +
             "规范：from base.spider import Spider；class Spider(Spider)；六接口齐全（homeContent/homeVideoContent/categoryContent/detailContent/searchContent/playerContent）；requests.Session。" +
-            "路由只能用侦察摘要和画像里真实出现的 href 原样拼（详情/分类/播放三路），禁止套用任何模板路由（?cates-、?vodss-、/index.php/vod/ 等）；画像里写'未知'的项，先用 fetch_url 到站上查到真实 href 再写。" +
+            "路由以侦察摘要和画像里真实出现的 href 为准（详情/分类/播放三路）；模板路由（如 ?cates-、?vodss-、/index.php/vod/）只作结构参考，须经侦察核实后才能用；画像里写'未知'的项，先用 fetch_url 到站上查到真实 href 再写。" +
             "起点骨架的路由、列表 class、分类、筛选已按侦察真实地址生成，直接用，不要重猜；翻页路由来自分类页真实的翻页链接，没有就不要猜；筛选按侦察给出的真实选项链接拼。" +
             "交付源码不要 __main__ 测试块、TODO、空壳接口和无关注释；六接口必须直接可供 App 加载。"
         val genUser = "站点地址：" + siteUrl + "\n源名称：" + siteName +
@@ -2522,15 +2600,6 @@ private fun reconLooksEmpty(recon: String): Boolean {
     return !hasTitle && !hasCat && !hasSample && !hasChunk
 }
 
-/** 画像是否仍停留在「未知」（关键选择器/播放未实测）。 */
-private fun profileLooksIncomplete(profileJson: String, profile: String): Boolean {
-    val t = (if (profileJson.isNotEmpty()) profileJson else profile).ifBlank { return true }
-    if (!t.contains("未知")) return false
-    val keys = listOf("列表项", "播放地址", "详情线路", "category", "detail", "play")
-    return keys.any { k -> Regex(k + """["']?\s*[:：]\s*["']?未知""").containsMatchIn(t) } ||
-        (t.contains("未知") && t.length < 80)
-}
-
 /**
  * 合并模型输出与基线：模型丢掉 class 或过短时保留基线，避免修复轮被空骨架盖掉。
  */
@@ -2900,11 +2969,6 @@ private fun profileFromRecon(siteUrl: String, recon: String): String {
         return body.replace("__NAME__", name).replace("__HOST__", host)
     }
 
-private fun ensureSpiderClass(code: String, siteUrl: String, siteName: String): String {
-    return mergeSpiderCode(code, "", siteUrl, siteName)
-}
-
-
 /** 按侦察摘要生成 maccms 路由/选择器/iframe 提示（v4 补丁调用、原包漏定义，2.34 补写；v5 又删了，此处补回）。 */
 private fun skillRouteHints(recon: String): String {
     val r = recon.lowercase()
@@ -2940,14 +3004,22 @@ private fun staticCheck(py: String): String? {
             "必须改成 from bs4 import BeautifulSoup，用 soup.select / find_all 解析"
     }
 
-    // 3.9：常见缺依赖，提前点破，别等真跑变 0 条
-    val riskyModules = listOf(
-        "cloudscraper", "selenium", "playwright", "pyquery", "scrapy", "pandas", "numpy",
+    // 3.9：常见缺依赖，提前点破，别等真跑变 0 条。
+    // 3.73 R5：pyquery 其实装了（pyramid/build.gradle.kts 里 install("pyquery==2.0.2")），
+    // 禁它不是因为缺模块，而是写源统一只用 bs4 一种解析方式；其余模块才是真的没装。
+    val riskyModules = mapOf(
+        "cloudscraper" to "依赖了本环境没有的模块 cloudscraper，真跑必然失败。请改用 requests + BeautifulSoup",
+        "selenium" to "依赖了本环境没有的模块 selenium，真跑必然失败。请改用 requests + BeautifulSoup",
+        "playwright" to "依赖了本环境没有的模块 playwright，真跑必然失败。请改用 requests + BeautifulSoup",
+        "pyquery" to "依赖了 pyquery——写源统一用 BeautifulSoup 解析，pyquery 不在白名单里（环境里其实装了 pyquery==2.0.2）。请改用 BeautifulSoup",
+        "scrapy" to "依赖了本环境没有的模块 scrapy，真跑必然失败。请改用 requests + BeautifulSoup",
+        "pandas" to "依赖了本环境没有的模块 pandas，真跑必然失败。请改用 requests + BeautifulSoup",
+        "numpy" to "依赖了本环境没有的模块 numpy，真跑必然失败。请改用 requests + BeautifulSoup",
     )
-    for (m in riskyModules) {
+    for ((m, msg) in riskyModules) {
         val re = Regex("""(^|\n)\s*(from\s+""" + Regex.escape(m) + """|import\s+""" + Regex.escape(m) + """)\b""")
         if (re.containsMatchIn(py)) {
-            return "依赖了本环境没有的模块 $m，真跑必然失败。请改用 requests + BeautifulSoup"
+            return msg
         }
     }
 

@@ -45,16 +45,59 @@ object AiRepair {
     // 第一档：诊断（不需要 key）。
     suspend fun diagnose(subscriptionUrl: String, siteKey: String?): Diagnosis {
         val evidence = withContext(Dispatchers.IO) { collectEvidence(subscriptionUrl, siteKey) }
-        val category = triage(evidence)
+        // 3.73 R10：日志里没有证据时不要直接判“未分型”就让模型盲修——先对订阅地址做一次
+        // 实时探活（GET 取状态 + 正文头），探活结果本身就是证据；探活也失败才提示盲修风险。
+        val liveEvidence = if (evidence.isEmpty()) {
+            withContext(Dispatchers.IO) { liveProbe(subscriptionUrl) }
+        } else emptyList()
+        val allEvidence = evidence + liveEvidence
+        val category = triage(allEvidence)
         val domainStatus = withContext(Dispatchers.IO) { checkDomain(subscriptionUrl) }
         val summary = buildString {
             append("分型：").append(category).append("\n")
             append("订阅：").append(if (subscriptionUrl.isEmpty()) "（未填）" else subscriptionUrl).append("\n")
             if (!siteKey.isNullOrEmpty()) append("单源：").append(siteKey).append("\n")
             append("域名：").append(domainStatus).append("\n")
-            append("证据 ").append(evidence.size).append(" 条（取自悬浮日志 avbox_floatlog.txt）")
+            if (evidence.isEmpty()) append("注意：日志里没有该源的失败证据，本次诊断靠实时探活；若探活也失败，修复可能是盲修，建议先在 App 里跑一次该源再修。\n")
+            append("证据 ").append(allEvidence.size).append(" 条（取自悬浮日志 avbox_floatlog.txt")
+            if (liveEvidence.isNotEmpty()) append(" + 实时探活")
+            append("）")
         }
-        return Diagnosis(category, summary, evidence, domainStatus)
+        return Diagnosis(category, summary, allEvidence, domainStatus)
+    }
+
+    // 3.73 R10：实时探活——对订阅地址发一次 GET，返回状态码 + 正文头 200 字当证据。
+    // 探活失败也返回一条证据（写明原因），调用方据此提示盲修风险。
+    private fun liveProbe(subscriptionUrl: String): List<String> {
+        val url = subscriptionUrl.trim()
+        if (url.isEmpty()) return listOf("实时探活：未填订阅地址，无法探活")
+        if (url.startsWith("file://") || File(url).exists()) return listOf("实时探活：本地文件，跳过探活")
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return listOf("实时探活：非 http(s) 地址，跳过探活")
+        return try {
+            val request = Request.Builder().url(url).get().build()
+            client(10).newCall(request).execute().use { response ->
+                // 读正文头 2KB（不用 readNBytes，那是 API 33+，minSdk 24）。
+                val head = try {
+                    val stream = response.body?.byteStream()
+                    if (stream == null) "" else {
+                        val buf = ByteArray(2048)
+                        var read = 0
+                        var n = stream.read(buf, 0, buf.size)
+                        while (n > 0) {
+                            read += n
+                            if (read >= buf.size) break
+                            n = stream.read(buf, read, buf.size - read)
+                        }
+                        String(buf, 0, read, Charsets.UTF_8)
+                    }
+                } catch (ignored: Throwable) {
+                    ""
+                }.replace(Regex("\\s+"), " ").take(200)
+                listOf("实时探活：GET $url → HTTP ${response.code}，正文头：$head")
+            }
+        } catch (e: Throwable) {
+            listOf("实时探活失败：GET $url 连不上（" + (e.message ?: e.javaClass.simpleName) + "），建议先在 App 里跑一次该源再修")
+        }
     }
 
     private fun collectEvidence(subscriptionUrl: String, siteKey: String?): List<String> {
@@ -98,7 +141,8 @@ object AiRepair {
         val joined = evidence.joinToString("\n")
         return when {
             joined.contains("UnknownHost") || joined.contains("timeout") || joined.contains("Timeout") ||
-                joined.contains("Connect") || joined.contains("SSL") -> "网络/域名问题"
+                joined.contains("Connect") || joined.contains("SSL") ||
+                joined.contains("实时探活失败") || joined.contains("连不上") -> "网络/域名问题"
             joined.contains("解析") || joined.contains("JSON") || joined.contains("规则") ||
                 joined.contains("parse") || joined.contains("Parse") -> "解析/规则问题"
             joined.contains("空") || joined.contains("0条") || joined.contains("无数据") -> "空数据问题"
@@ -153,31 +197,41 @@ object AiRepair {
     }
 
     // 备份：本次修复专用时间戳备份，永不与历史备份互相覆盖（按 1.0.4 AiStore）。
+    // 3.73 R6：时间戳精确到毫秒；同一毫秒内两次覆盖仍可能撞名，撞名时加 _2/_3… 后缀。
     fun backupOf(path: String): File {
         val src = File(path)
         val name = src.name
         val dot = name.lastIndexOf('.')
         val base = if (dot > 0) name.substring(0, dot) else name
         val ext = if (dot > 0) name.substring(dot) else ""
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.CHINA).format(Date())
-        return File(src.parentFile, base + "_备份_" + stamp + ext)
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.CHINA).format(Date())
+        var candidate = File(src.parentFile, base + "_备份_" + stamp + ext)
+        var n = 2
+        while (candidate.exists()) {
+            candidate = File(src.parentFile, base + "_备份_" + stamp + "_" + n + ext)
+            n++
+        }
+        return candidate
     }
 
     // 原子写：先写同目录临时文件再改名，避免半截文件。
+    // 3.73 O4：tmp 文件名加时间戳后缀，同一文件并发写回不互踩；两条非原子回退记日志。
     fun writeAtomic(path: String, content: String): Boolean {
         if (path.isEmpty()) return false
         val target = File(path)
         val dir = target.parentFile
         if (dir != null && !dir.exists()) dir.mkdirs()
-        val tmp = File("$path.aibak.tmp")
+        val tmp = File("$path.aibak.tmp." + System.currentTimeMillis())
         return try {
             FileOutputStream(tmp).use { it.write(content.toByteArray(Charsets.UTF_8)) }
             if (target.exists() && !target.delete()) {
+                LOG.i("AiRepair", "writeAtomic 回退到直接写（目标删不掉，非原子）：" + path)
                 target.writeText(content, Charsets.UTF_8)
                 tmp.delete()
                 return true
             }
             if (tmp.renameTo(target)) return true
+            LOG.i("AiRepair", "writeAtomic 回退到直接写（改名失败，非原子）：" + path)
             target.writeText(content, Charsets.UTF_8)
             tmp.delete()
             true
@@ -189,7 +243,85 @@ object AiRepair {
         }
     }
 
+    // 3.73：最近一次修源的逐轮复测报告（面板读来记日志；修源是单任务串行，无并发写）。
+    @Volatile
+    var lastRepairReport: String = ""
+        private set
+
+    // 3.73 H1：修后复测结果——探活修过的 api 地址，给本轮打分。
+    // reachable=true 表示修后 api 可达；score 越高越好；note 是给模型与用户的复测结论。
+    data class RuleVerify(val score: Int, val reachable: Boolean, val note: String)
+
+    // 3.73 H1：探活一个 api 地址。返回 HTTP 状态码；-1 = 网络异常（未验证，不判死，
+    // 海外 IP 下个别站 HEAD 可能失败）；-2 = 不是 http(s) 地址或本地文件，无法探活。
+    // 部分站禁 HEAD（405/501）时改用 Range GET 再探一次。
+    fun probeApiStatus(url: String): Int {
+        val u = url.trim()
+        if (u.isEmpty()) return -2
+        if (u.startsWith("file://") || File(u).exists()) return -2
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return -2
+        return try {
+            val head = Request.Builder().url(u).head().build()
+            val code = client(10).newCall(head).execute().use { it.code }
+            if (code == 405 || code == 501) {
+                val get = Request.Builder().url(u).addHeader("Range", "bytes=0-0").get().build()
+                client(10).newCall(get).execute().use { it.code }
+            } else code
+        } catch (e: Throwable) {
+            -1
+        }
+    }
+
+    private fun hostOfUrl(url: String): String {
+        return try {
+            java.net.URI(url.trim()).host.orEmpty().lowercase(Locale.ROOT)
+        } catch (ignored: Throwable) {
+            ""
+        }
+    }
+
+    // 3.73 H1：复测一轮修复产物——只认 JSON 解析 + key 一致不够，还要探活修过的 api。
+    // 打分：修后 api 可达 +3、明确已死（HTTP>=400）-3、网络异常 0（未验证，不判死）；
+    // 域名换过 +1；原地址可达、修后死了再 -2（回归）；原地址已死、修后可达再 +2（修好）。
+    fun verifyRepairedRule(originalJson: String, originalApiStatus: Int, repairedJson: String): RuleVerify {
+        val originalApi = try { JSONObject(originalJson).optString("api", "") } catch (ignored: Throwable) { "" }
+        val repairedApi = try { JSONObject(repairedJson).optString("api", "") } catch (ignored: Throwable) { "" }
+        if (repairedApi.isBlank()) return RuleVerify(0, false, "复测：修后规则没有 api 地址，无法探活")
+        val status = probeApiStatus(repairedApi)
+        var score = 0
+        val note = StringBuilder("复测：")
+        when {
+            status in 200..399 -> {
+                score += 3
+                note.append("修后 api 可达 HTTP ").append(status)
+            }
+            status >= 400 -> {
+                score -= 3
+                note.append("修后 api 返回 HTTP ").append(status).append("（地址可能已死）")
+            }
+            status == -1 -> note.append("修后 api 未能验证（网络异常，可能是海外 IP 探不通）")
+            else -> note.append("修后 api 不是 http(s) 地址，无法探活")
+        }
+        if (hostOfUrl(repairedApi).isNotEmpty() && hostOfUrl(repairedApi) != hostOfUrl(originalApi)) {
+            score += 1
+            note.append("；域名已换")
+        }
+        if (originalApiStatus in 200..399 && status >= 400) {
+            score -= 2
+            note.append("；比原地址更差（原地址可达）")
+        }
+        if (originalApiStatus >= 400 && status in 200..399) {
+            score += 2
+            note.append("；原地址已死、修后可达，已修复域名问题")
+        }
+        return RuleVerify(score, status in 200..399, note.toString())
+    }
+
     // 第二档：模型修源（单源）。未配置直接拒绝，不发任何模型请求。
+    // 3.73 H1+H2：渐进修复 + 修完复测 + 记分取最优——
+    // 每轮以当前最好一版为基线继续改（不再从原始 JSON 从头重来），把上一轮的复测结论
+    // 也喂给模型；每轮产物都探活打分，最后采纳得分最高的一轮（不再默认最后一轮）。
+    // 复测明确“修后比原版更差”（原地址可达、修后已死）的轮次不会成为最优。
     suspend fun repairSite(siteJson: String, diagnosisText: String): Result<String> {
         if (!AiConfig.isConfigured()) {
             return Result.failure(
@@ -202,29 +334,66 @@ object AiRepair {
         } catch (e: Throwable) {
             ""
         }
+        val originalApi = try {
+            JSONObject(siteJson).optString("api", "")
+        } catch (e: Throwable) {
+            ""
+        }
+        // 原地址状态只探一次，供各轮复测对比（回归惩罚 / 修复奖励）。
+        val originalApiStatus = withContext(Dispatchers.IO) { probeApiStatus(originalApi) }
+        var baseline = siteJson
+        var bestJson: String? = null
+        var bestScore = Int.MIN_VALUE
+        var bestRound = 0
         var lastError = ""
+        var lastVerifyNote = ""
+        val report = StringBuilder()
         val rounds = AiConfig.getRounds()
         for (round in 1..rounds) {
             try {
                 val repaired = withContext(Dispatchers.IO) {
-                    callModel(siteJson, diagnosisText, lastError)
+                    callModel(baseline, diagnosisText, lastError, lastVerifyNote, round)
                 }
                 val parsed = JSONObject(repaired)
                 val key = parsed.optString("key", "")
                 if (!originalKey.isEmpty() && key != originalKey) {
                     lastError = "返回的 key 与原规则不一致（原=$originalKey，返回=$key），请只修失效字段、保持 key 不变"
+                    lastVerifyNote = ""
+                    report.append("第 ").append(round).append(" 轮：key 不一致，未采纳。")
                     continue
                 }
-                return Result.success(repaired)
+                // H1：修完复测——探活修过的 api，给本轮打分。
+                val verify = withContext(Dispatchers.IO) {
+                    verifyRepairedRule(siteJson, originalApiStatus, repaired)
+                }
+                report.append("第 ").append(round).append(" 轮：得分 ").append(verify.score)
+                    .append("（").append(verify.note).append("）。")
+                if (verify.score > bestScore) {
+                    bestScore = verify.score
+                    bestJson = repaired
+                    bestRound = round
+                }
+                // H2：下一轮以当前最好一版为基线继续改，并把本轮复测结论喂给模型。
+                baseline = bestJson ?: baseline
+                lastError = ""
+                lastVerifyNote = verify.note
             } catch (e: Throwable) {
                 lastError = e.message ?: e.javaClass.simpleName
+                lastVerifyNote = ""
+                report.append("第 ").append(round).append(" 轮：模型调用失败（").append(lastError).append("）。")
                 LOG.e("AiRepair", e)
             }
         }
+        val best = bestJson
+        if (best != null) {
+            lastRepairReport = report.toString() + "采纳第 " + bestRound + " 轮（得分 " + bestScore + "）。"
+            return Result.success(best)
+        }
+        lastRepairReport = report.toString()
         return Result.failure(IllegalStateException("模型修源 $rounds 轮均未返回可用 JSON：$lastError"))
     }
 
-    private fun callModel(siteJson: String, diagnosisText: String, lastError: String): String {
+    private fun callModel(baselineJson: String, diagnosisText: String, lastError: String, verifyNote: String, round: Int): String {
         val body = JSONObject()
         body.put("model", AiConfig.getModel())
         body.put("temperature", 0)
@@ -237,9 +406,13 @@ object AiRepair {
         val user = JSONObject()
         user.put("role", "user")
         val prompt = buildString {
-            append("原单源规则 JSON：\n").append(siteJson).append("\n\n")
+            append("待修单源规则 JSON（当前第 ").append(round).append(" 轮基线；")
+            if (round == 1) append("第 1 轮是原始规则")
+            else append("第 2 轮起是上一轮评分最高的修复结果，请在它的基础上继续改，不要从头重写")
+            append("）：\n").append(baselineJson).append("\n\n")
             append("诊断：\n").append(diagnosisText).append("\n")
             if (!lastError.isEmpty()) append("\n上一轮问题：").append(lastError).append("\n请修正后重新输出完整 JSON。\n")
+            if (!verifyNote.isEmpty()) append("\n上一轮复测：").append(verifyNote).append("。请按复测结论继续改。\n")
         }
         user.put("content", prompt)
         messages.put(user)
@@ -370,7 +543,10 @@ object AiRepair {
     }
 
     // 本地配置文件写回：按 key 替换 sites 里的一条，备份＋原子写；远程订阅返回 null（无法写回）。
-    fun applyRepairedToLocalConfig(configPath: String, repairedJson: String): String? {
+    // 3.73 R6：originalJson 是修源开始时读入内存的该源快照（可空）。写回前比对磁盘上同 key
+    // 的当前内容与快照是否一致——配置在对话框打开后被外部改过时，拒绝写回（修旧版盖新版），
+    // 提示用户重新打开源列表再修。originalJson 为空时跳过比对（保持旧调用兼容）。
+    fun applyRepairedToLocalConfig(configPath: String, repairedJson: String, originalJson: String? = null): String? {
         return try {
             val file = File(configPath)
             if (!file.exists()) return "本地配置文件不存在：$configPath"
@@ -383,6 +559,16 @@ object AiRepair {
             for (i in 0 until sites.length()) {
                 val obj = sites.optJSONObject(i) ?: continue
                 if (obj.optString("key", "") == key) {
+                    if (!originalJson.isNullOrBlank()) {
+                        val snapshot = try {
+                            JSONObject(originalJson)
+                        } catch (ignored: Throwable) {
+                            null
+                        }
+                        if (snapshot != null && !obj.similar(snapshot)) {
+                            return "本地配置已被外部改过（该源内容与修源开始时不一致），未写回：请重新打开源列表再修"
+                        }
+                    }
                     sites.put(i, repaired)
                     replaced = true
                     break
