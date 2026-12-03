@@ -155,8 +155,10 @@ jobs:
              ./gradlew assembleRelease --no-daemon --stacktrace)
 
       # AGP 9 里 enableV1/V2/V3Signing 是 no-op，签名须在交付环节用
-      # apksigner 显式重做；同时断言 v1 方案存在、证书指纹与
-      # KEY_CERT_SHA256 secret 一致（防错 keystore 导致无法覆盖安装）。
+      # apksigner 显式重做；同时断言证书指纹与 KEY_CERT_SHA256 secret
+      # 一致（防错 keystore 导致无法覆盖安装）。v1 不再硬断言：minSdk 24
+      # 的包 apksigner 会跳过 v1（v1 只对 Android 7.0 以下有意义），
+      # 缺 v1 只打 warning；Android 7.0+ 只验 v2/v3。
       - name: Re-sign v1/v2/v3 and verify APK
         id: apk
         env:
@@ -184,7 +186,11 @@ jobs:
           mv "$OUT.signed" "$OUT"
           rm -f "$OUT.aligned"
           "$APKSIGNER" verify --verbose --print-certs "$OUT" | tee verify.txt
-          grep -q "Verified using v1 scheme (JAR signing): true" verify.txt || { echo "::error::APK 缺少 v1 签名"; exit 1; }
+          if grep -q "Verified using v1 scheme (JAR signing): true" verify.txt; then
+            echo "v1 scheme present"
+          else
+            echo "::warning::APK 缺少 v1 签名（minSdk 24 的包不需要 v1，Android 7.0+ 只验 v2/v3）"
+          fi
           if [ -n "$CERT_SHA256" ]; then
             grep -qi "SHA-256 digest: $CERT_SHA256" verify.txt || { echo "::error::证书指纹不符（期望 $CERT_SHA256）"; exit 1; }
             echo "cert fingerprint OK"
