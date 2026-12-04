@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -82,6 +85,12 @@ import com.github.tvbox.osc.ui.page.foldGridPoster
 import com.github.tvbox.osc.ui.page.openVodCardOrDetail
 import com.github.tvbox.osc.ui.page.shouldPrefetchNextPage
 import com.github.tvbox.osc.ui.page.wallCameraDistance
+import com.github.tvbox.osc.ui.page.BOOK_SPINE_GAP
+import com.github.tvbox.osc.ui.page.SINGLE_COLUMN_WIDTH_FRACTION
+import com.github.tvbox.osc.ui.page.bookLeftPage
+import com.github.tvbox.osc.ui.page.bookRightPage
+import com.github.tvbox.osc.ui.page.singleColumnPoster
+import com.github.tvbox.osc.ui.page.singleColumnTilt
 import com.github.tvbox.osc.ui.page.wallPoster
 import com.github.tvbox.osc.ui.page.wallRowMetrics
 import com.github.tvbox.osc.ui.theme.AVBoxTheme
@@ -365,18 +374,71 @@ private fun VideoGrid(
         verticalArrangement = Arrangement.spacedBy(if (isWall) 12.dp else 16.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { index, video ->
-            VodCard(
-                video = video,
-                onClick = { onCardClick(video) },
-                onLongClick = { onCardLongClick(video) },
-                style = VodCardStyle.Stacked,
-                modifier = when {
-                    isFold -> Modifier.foldGridPoster(index, gridColumns, cameraDistance)
-                    isGallery -> Modifier.wallPoster(index % gridColumns, gridColumns, index, cameraDistance)
-                    else -> Modifier
-                },
-            )
+        if (isFold && gridColumns == 1) {
+            // 书（折叠 1 列）：竖向一本一本排开，每本左右两页各一张海报，
+            // 中间书脊（两页之间的缝 + 折面）；书页微折 ±12°，书脊朝前、
+            // 书页向后微曲，海报内容、标题和集数看得清。
+            // 这里是滚动列表、没有自动翻页（自动翻页在轮播顶部）。
+            val pairs = videos.chunked(2)
+            itemsIndexed(
+                pairs,
+                key = { i, pair -> "${i}_${pair.firstOrNull()?.id}_${pair.firstOrNull()?.name}" },
+            ) { _, pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(BOOK_SPINE_GAP),
+                ) {
+                    pair.forEachIndexed { i, video ->
+                        VodCard(
+                            video = video,
+                            onClick = { onCardClick(video) },
+                            onLongClick = { onCardLongClick(video) },
+                            style = VodCardStyle.Stacked,
+                            modifier = Modifier.weight(1f).let {
+                                if (i == 0) it.bookLeftPage(cameraDistance)
+                                else it.bookRightPage(cameraDistance)
+                            },
+                        )
+                    }
+                    // 只有一张（最后一本单张）：右页留空，像书的空白页。
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        } else {
+            itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { index, video ->
+                if (isWall && gridColumns == 1) {
+                    // 影廊 1 列：一排一张大海报，像轮播中间那张主海报——
+                    // 大、突出、有主角感；这里是竖向滚动的列表，一张张
+                    // 大海报上下排开、自己滑着看，不自动切、没有圆点、
+                    // 没有两边的小海报。宽度收一半居中，别满宽，不然一张
+                    // 竖向占大半屏、一屏只能看一张；轻微倾斜 ±14° 交替，保留 3D 感。
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        VodCard(
+                            video = video,
+                            onClick = { onCardClick(video) },
+                            onLongClick = { onCardLongClick(video) },
+                            style = VodCardStyle.Stacked,
+                            modifier = Modifier.fillMaxWidth(SINGLE_COLUMN_WIDTH_FRACTION)
+                                .singleColumnPoster(singleColumnTilt(index), cameraDistance),
+                        )
+                    }
+                } else {
+                    VodCard(
+                        video = video,
+                        onClick = { onCardClick(video) },
+                        onLongClick = { onCardLongClick(video) },
+                        style = VodCardStyle.Stacked,
+                        modifier = when {
+                            isFold -> Modifier.foldGridPoster(index, gridColumns, cameraDistance)
+                            isGallery -> Modifier.wallPoster(index % gridColumns, gridColumns, index, cameraDistance)
+                            else -> Modifier
+                        },
+                    )
+                }
+            }
         }
         if (enableLoadMore) {
             item(span = { GridItemSpan(maxLineSpan) }) {

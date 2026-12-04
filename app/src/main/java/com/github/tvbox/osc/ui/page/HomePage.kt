@@ -796,7 +796,7 @@ internal fun PartitionSection(
                 // 折叠行：横向三折叠（折角 ±28°，形成一个 V 形折面），三张贴紧成一组。
                 val cameraDistance = if (foldWall) foldCameraDistance() else wallCameraDistance()
                 val wallCols = wallColumns.coerceIn(1, 4)
-                val rowContent: LazyListScope.() -> Unit = {
+                val rowContent: LazyListScope.(Dp) -> Unit = { effectiveWidth ->
                     itemsIndexed(videos) { index, video ->
                         // 3.07 百变控件：海报卡只套表面外观（kind=POSTER，id=内容 id，
                         // 无 id 时用位置兜底 poster_pos_，覆盖可能串位已注明）；
@@ -812,8 +812,10 @@ internal fun PartitionSection(
                                 video = video,
                                 onClick = { onCardClick(video) },
                                 onLongClick = { onCardLongClick(video) },
-                                modifier = Modifier.width(cardWidth).let {
+                                modifier = Modifier.width(effectiveWidth).let {
                                     when {
+                                        wallCols == 1 && (posterWall || foldWall) ->
+                                            it.singleColumnPoster(singleColumnTilt(index), cameraDistance)
                                         foldWall -> it.foldPosterRow(index % wallCols, wallCols, cameraDistance)
                                         posterWall -> it.wallPoster(index % wallCols, wallCols, index, cameraDistance)
                                         else -> it
@@ -838,20 +840,31 @@ internal fun PartitionSection(
                     // 只留透视倾斜和交错下沉；间距按透视收窄补偿（影廊缺口 6dp、
                     // 折叠缺口 4dp 一条细缝），不重叠，海报一个是一个，
                     // 前一张不盖后一张，标题和集数标签都不被盖住。
+                    // 1 列：一排一张大海报，卡片宽 = 内容宽的一半（别满宽，
+                    // 不然一张竖向占大半屏），轻微倾斜 ±14° 交替；
+                    // 折叠 1 列的分类行是左右交替的书页（书在轮播顶部成对翻）。
                     val tiltDeg = if (foldWall) FOLD_TILT_DEG else GALLERY_TILT_DEG
                     val targetGap = if (foldWall) 4.dp else 6.dp
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(
-                            tiltSpacing(cardWidth, tiltDeg, targetGap),
-                        ),
-                        content = rowContent,
-                    )
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val rowCardWidth = if (wallCols == 1) {
+                            (maxWidth - 32.dp) * SINGLE_COLUMN_WIDTH_FRACTION
+                        } else {
+                            cardWidth
+                        }
+                        val spacingTilt = if (wallCols == 1) SINGLE_COLUMN_TILT_DEG else tiltDeg
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(
+                                tiltSpacing(rowCardWidth, spacingTilt, targetGap),
+                            ),
+                            content = { rowContent(rowCardWidth) },
+                        )
+                    }
                 } else {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        content = rowContent,
+                        content = { rowContent(cardWidth) },
                     )
                 }
             }

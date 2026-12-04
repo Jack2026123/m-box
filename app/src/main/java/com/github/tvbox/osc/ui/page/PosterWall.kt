@@ -4,9 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -46,6 +49,19 @@ const val GALLERY_TILT_DEG = 30f
 const val GALLERY_SINK_PX = 36f
 // 影廊远景缩放：奇数位海报缩到 0.94，看着更远，与偶数位拉开前后深度。
 const val GALLERY_FAR_SCALE = 0.94f
+
+// 1 列：一排只有一张海报，折叠也没东西可折——海报放大、居中，
+// 像一张主打海报/大封面，带一点轻微倾斜（保留 3D 感），标题和集数
+// 在下面。宽度收一收（内容宽的一半），别做成满宽大海报，不然一张
+// 海报竖向占大半屏、一屏只能看一张。
+const val SINGLE_COLUMN_WIDTH_FRACTION = 0.5f
+const val SINGLE_COLUMN_TILT_DEG = 14f
+
+// 书（折叠 1 列）：一页一本书，左页右页各一张海报，中间书脊（折痕）。
+// 书页微折 ±12°——书脊处朝前、书页向后微曲，海报内容、标题和集数
+// 都看得清。书脊就是两页之间的缝 + 折面，不另画线。
+const val BOOK_TILT_DEG = 12f
+val BOOK_SPINE_GAP = 6.dp
 
 // 折叠立体感参数：折角 ±28°（比 20° 加大，折面一眼能看出来，
 // 但不到旧版 ±38° 那种大幅扭过去）；透视 2.5×密度（比影廊的 4×
@@ -141,6 +157,41 @@ fun Modifier.foldGridPoster(index: Int, columns: Int, cameraDistance: Float): Mo
         .clip(RoundedCornerShape(8.dp))
 }
 
+// 1 列单张海报的姿态：轻微倾斜（保留 3D 感），不下沉、不缩放。
+// 影廊和折叠在 1 列时都一样——一张大海报，没东西可折。
+fun Modifier.singleColumnPoster(tiltDeg: Float, cameraDistance: Float): Modifier {
+    return this
+        .graphicsLayer {
+            this.rotationY = tiltDeg
+            this.cameraDistance = cameraDistance
+        }
+        .clip(RoundedCornerShape(8.dp))
+}
+
+// 1 列时的倾斜方向：第 position 张左右交替，-14°/+14°。
+fun singleColumnTilt(position: Int): Float =
+    if (position % 2 == 0) -SINGLE_COLUMN_TILT_DEG else SINGLE_COLUMN_TILT_DEG
+
+// 书左页：右边缘（书脊）朝前、左边缘向后微曲。
+fun Modifier.bookLeftPage(cameraDistance: Float): Modifier {
+    return this
+        .graphicsLayer {
+            this.rotationY = -BOOK_TILT_DEG
+            this.cameraDistance = cameraDistance
+        }
+        .clip(RoundedCornerShape(8.dp))
+}
+
+// 书右页：左边缘（书脊）朝前、右边缘向后微曲。
+fun Modifier.bookRightPage(cameraDistance: Float): Modifier {
+    return this
+        .graphicsLayer {
+            this.rotationY = BOOK_TILT_DEG
+            this.cameraDistance = cameraDistance
+        }
+        .clip(RoundedCornerShape(8.dp))
+}
+
 /**
  * 轮播顶部的海报墙页：一页 2 排、每排 columns 张，海报下面都带影片信息
  * （VodCard Stacked：海报图 + 右上集数徽章 + 下方标题），与分类行一致。
@@ -148,6 +199,10 @@ fun Modifier.foldGridPoster(index: Int, columns: Int, cameraDistance: Float): Mo
  * 影廊：缺口 6dp，透视倾斜 + 交错下沉（奇数位下沉 36px、缩 0.94，
  * 更远）。折叠：缺口 4dp（一条细缝），横向三折叠（折角 ±28°），
  * 立体感比影廊更强。
+ * 1 列：折叠是一本书——一页一本，左页右页各一张海报，中间书脊，
+ * 自动翻页靠轮播 4 秒一切（就是翻页），用户左右滑手动翻页；
+ * 影廊是一排一张大海报（内容宽的一半、居中、轻微倾斜 ±14° 交替），
+ * 像轮播中间那张主海报，但竖着排、自己滑着看，没有圆点和两边小海报。
  */
 @Composable
 fun PosterWallPage(
@@ -164,6 +219,70 @@ fun PosterWallPage(
     val targetGap = if (fold) 4.dp else 6.dp
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val cols = columns.coerceIn(1, 4)
+        if (cols == 1) {
+            if (fold) {
+                // 书（折叠 1 列）：一页一本书，左页右页各一张海报，
+                // 中间书脊（两页之间的缝 + 折面）；自动翻页靠轮播 4 秒
+                // 一切（就是翻页），用户左右滑手动翻页。书页微折 ±12°，
+                // 书脊朝前、书页向后微曲，海报内容、标题和集数看得清。
+                // 一页只放一本书（2 张海报），大、突出、有主角感。
+                val spread = videos.take(2)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(BOOK_SPINE_GAP),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    spread.forEachIndexed { i, video ->
+                        VodCard(
+                            video = video,
+                            onClick = { onCardClick(video) },
+                            onLongClick = { onCardLongClick(video) },
+                            modifier = Modifier.weight(1f).let {
+                                if (i == 0) it.bookLeftPage(cameraDistance)
+                                else it.bookRightPage(cameraDistance)
+                            },
+                            style = VodCardStyle.Stacked,
+                            onPosterImage = onPosterImage?.let { handler ->
+                                { image: Image -> handler(video, image) }
+                            },
+                        )
+                    }
+                    // 只有一张（最后一页单张）：右页留空，像书的空白页。
+                    if (spread.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            } else {
+                // 影廊 1 列：一排一张大海报，像轮播中间那张主海报——
+                // 大、突出、有主角感；但排法和轮播不一样：这里是上下两排
+                // 大海报竖着排，自己滑着看，没有圆点、没有两边的小海报。
+                // 宽度收一半居中，别做成满宽大海报，不然一张竖向占大半屏、
+                // 一屏只能看一张；上下两排倾斜方向相反（-14°/+14°），保留 3D 感。
+                val singleWidth = (maxWidth - 32.dp) * SINGLE_COLUMN_WIDTH_FRACTION
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    videos.take(2).forEachIndexed { row, video ->
+                        if (row > 0) Spacer(modifier = Modifier.height(6.dp))
+                        VodCard(
+                            video = video,
+                            onClick = { onCardClick(video) },
+                            onLongClick = { onCardLongClick(video) },
+                            modifier = Modifier.width(singleWidth)
+                                .singleColumnPoster(singleColumnTilt(row), cameraDistance),
+                            style = VodCardStyle.Stacked,
+                            onPosterImage = onPosterImage?.let { handler ->
+                                { image: Image -> handler(video, image) }
+                            },
+                        )
+                    }
+                }
+            }
+            return@BoxWithConstraints
+        }
         val (cardWidth, spacing) = wallRowMetrics(maxWidth - 32.dp, cols, tiltDeg, targetGap)
         Column(
             modifier = Modifier
