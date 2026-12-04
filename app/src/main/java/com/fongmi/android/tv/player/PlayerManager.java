@@ -408,7 +408,14 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void stop() {
-        engine.stop();
+        // 播放超时回调 onPlayTimeout() 里先调 callback.onError()，而
+        // onError 同步走 errReplay → retryAfterStartedError → releasePlayer()
+        // 会把本 manager 释放掉（release() 置 engine = null）；回到这里再
+        // 调 engine.stop() 就是 NPE（见 2.02 阅读/听书播放超时崩溃）。
+        // engine 释放后本就无事可停，直接跳过；本地变量一次性读取，避免
+        // 另一线程在判空与调用之间把 engine 置空。
+        PlayerEngine engine = this.engine;
+        if (engine != null) engine.stop();
     }
 
     public void clearMediaItems() {
