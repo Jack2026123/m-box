@@ -13,10 +13,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -98,7 +94,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -165,7 +160,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 @Composable
@@ -203,7 +197,8 @@ fun MusicPlayerScreen(
     // 动效字体颜色（2.83）：0 自动（背景浅黑字、深白字）、1 白、2 黑、3 主题色，默认自动
     var lyricTextColorIndex by remember { mutableStateOf(KV.get(HawkConfig.MUSIC_LYRIC_TEXT_COLOR, 0).coerceIn(0, LyricTextColorNames.lastIndex)) }
     // 动效模板（2.90 第 5 项 5A）：存 String 短 id，默认流光（现状原样）；切歌不丢，点选即存即生效
-    var lyricTemplateId by remember { mutableStateOf(KV.get(HawkConfig.MUSIC_LYRIC_TEMPLATE, "liuguang")) }
+    // 只留星空舞台：旧存的五个已删舞台 id 落到星空舞台
+    var lyricTemplateId by remember { mutableStateOf(KV.get(HawkConfig.MUSIC_LYRIC_TEMPLATE, "liuguang").let { if (it in RemovedStageIds) "xingkongwutai" else it }) }
     // 2.98 舞台钮：进舞台前记下非舞台模板，退出舞台时回它（默认流光）
     var prevTemplateId by remember { mutableStateOf("liuguang") }
     // 2.98 舞台弹窗：点舞台钮打开，选哪个舞台就进哪个
@@ -804,8 +799,7 @@ fun MusicPlayerScreen(
             }
         }
 
-        // 2.98 舞台弹窗：点舞台钮出来，选哪个舞台就进哪个；排数按名字长短走（字多 2–3 排，字少 3–4 排）
-        // 2.99：三款舞台全是镜台式全屏 3D 舞台，选中即进全屏 Dialog
+        // 2.98 舞台弹窗：只留星空舞台一款，选中即进全屏 Dialog；在舞台上时多一个退出舞台
         if (stagePickerOpen) {
             Dialog(onDismissRequest = { stagePickerOpen = false }) {
                 Surface(
@@ -815,7 +809,7 @@ fun MusicPlayerScreen(
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text("舞台", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(12.dp))
-                        // 选项：三款舞台；在舞台上时多一个退出舞台
+                        // 选项：星空舞台；在舞台上时多一个退出舞台
                         // 3.00：舞台名用 StageTemplateNames——动效模板表已不含舞台，LyricTemplateNames 里查不到舞台 id
                         val options = buildList {
                             StageTemplateIds.forEachIndexed { i, id ->
@@ -869,8 +863,7 @@ fun MusicPlayerScreen(
             }
         }
 
-        // 2.99 全屏 3D 舞台（镜台）：三款舞台（演唱会/剧院/星空舞台）统一走全屏 Dialog——黑底星空 + 飘的立体点块 +
-        // 3D 透视歌词 + 只留退出与进度。配色/扫速沿用各模板原参数；返回键与退出钮都回 prevTemplateId。
+        // 2.99 全屏 3D 舞台（镜台）：星空舞台走全屏 Dialog——黑底星空 + 暖橙光晕 + 散词排版 + 只留退出与进度；返回键与退出钮都回 prevTemplateId。
         if (lyricTemplateId in StageTemplateIds) {
             FullscreenStageDialog(
                 template = LyricVisualTemplate.fromId(lyricTemplateId),
@@ -885,10 +878,6 @@ fun MusicPlayerScreen(
                 festival = stageFestival,
                 onSeek = onSeek,
                 onExit = exitStage,
-                onStageChange = { id ->
-                    lyricTemplateId = id
-                    KV.put(HawkConfig.MUSIC_LYRIC_TEMPLATE, id)
-                },
             )
         }
 
@@ -997,7 +986,7 @@ fun MusicPlayerScreen(
                         }
                     }
                     Spacer(Modifier.height(16.dp))
-                    // 2.90 第 5 项 5A：动效模板——流光（默认，现状原样）/ 青澜 / 星图 / 霓虹（2.91 替换第 4 款）/ 演唱会 / 剧院 / 星空舞台（2.98 舞台三款）/ 气泡 / 云阶 / 空间画布 / 雨天 / 四季 / 雾笺 / 町景 / 商籁（2.99 补 ICHIGOMUSIC 11 款里缺的 8 款）；动效关时也不置灰（与“动效字体颜色”组同待遇）
+                    // 2.90 第 5 项 5A：动效模板——流光（默认，现状原样）/ 青澜 / 星图 / 霓虹（2.91 替换第 4 款）/ 气泡 / 云阶 / 空间画布 / 雨天 / 四季 / 雾笺 / 町景 / 商籁（2.99 补 ICHIGOMUSIC 11 款里缺的 8 款）；动效关时也不置灰（与“动效字体颜色”组同待遇）
                     Text(
                         text = "动效模板",
                         style = MaterialTheme.typography.titleLarge,
@@ -1513,21 +1502,10 @@ private fun MusicInfo(title: String, subtitle: String, themeName: String) {
     }
 }
 
-// 2.99 全屏 3D 舞台（镜台）：三款舞台共用的全屏 Dialog。
-// 画布：黑底星空（确定性种子，亮度不一、少量闪烁、轻微漂移）+ 射灯光锥（沿用模板 spotlightColors/sweepAmp/sweepPeriodSec/spotlightAlpha：
-// 演唱会三色快扫 4s / 剧院暖金慢扫 9s / 星空舞台冷白中速 6s）+ 飘的立体点块（点阵线框立方体，确定性种子，缓慢漂移/旋转）。
-// 歌词：3D 透视——当前句大（40–56sp 按句长）、粗体、居中、轻微倾斜；上下句按距离缩小变淡、纵深位移；行切换淡入+滑动/缩放
-// （AnimatedContent，复用 lyricIndex 与平滑时钟，校准偏移照常用——lyricPositionMs 已含校准）。
-// 3.05：六款舞台各不相同——前景/光束/点块/歌词排版全分开，不再共用同一套（见 FullscreenStageDialog 内分发与 StageLyricLine）：
-// 演唱会 LED 巨幕当歌词底 + 三道彩色扫射 + 亮白/亮青大字；剧院单束暖金追光 + 红幕框住 + 暖金大字平视；
-// 星空舞台 3D 透视大字 + 冷白细光束 + 点块只留这里；沙画亮暖沙底 + 160 颗金沙 + 手划亮痕 + 金沙斜体字；
-// 游子信纸衬字 + 墨色字 + 台灯暖光晕；武侠竹林两侧框字 + 一道加粗剑气寒光斜扫 + 冷白带青字。
-// 当前句颜色按款给定（StageLyricLine 内 currentColor），歌词同步、切行、底部进度一律不动；暂停时 timeSec 停住、景也停住。
-// 3.06：六款按用户看 3.05 截图的意见重做——沙画真的画出完整的画（三幅轮廓画循环：爱心/飞鸟/花朵，50 秒一幅：画 22 秒、
-// 停留 20 秒、化 8 秒，手跟着画笔尖走）；演唱会巨幕放大到 0.08–0.78 高、歌词贴在屏内、彩带不再贴左边缘；星空点块收拢到四角/边缘、
-// 星轨与银河做淡一半；剧院整体提亮（底色/幕布/追光）；游子信纸缩到 0.78×0.44、月亮 ×1.5、台灯 ×1.3；武侠剑气收细收暗（半宽 8dp）、
-// 竹子提亮成看得清的青绿。歌词同步、切行、底部进度、退出舞台一律不动。
-// 星空舞台星光点缀：星数比另两款多（decor 7 点、alpha 0.35 的气质落到星空密度上）。
+// 2.99 全屏 3D 舞台（镜台）：星空舞台的全屏 Dialog。
+// 画布：黑底星空（确定性种子，亮度不一、少量闪烁、轻微漂移）+ 暖橙光晕（左上大团、右下弱团，跟着音乐呼吸）+ 细网格 + 细线装饰 + 小星点（36 颗，细小空气颗粒）。
+// 歌词：星空舞台散词动力学排版（视频同款）：只排当前句，词散开、各跳各的；左侧竖排 THEME；歌词同步、切行、底部进度一律不动；暂停时 timeSec 停住、景也停住。
+// 2026-12-05：只留星空舞台一款，演唱会/剧院/沙画/游子归家/武侠已删。
 private data class StageStar(
     val x: Float,
     val y: Float,
@@ -1553,7 +1531,6 @@ private fun FullscreenStageDialog(
     festival: FestivalMood?, // 3.5x：节日氛围（春节/圣诞窗口内才有）
     onSeek: (Long) -> Unit,
     onExit: () -> Unit,
-    onStageChange: (String) -> Unit,
 ) {
     // 平滑时钟（复用 visualizer 的做法）：400ms tick 之间用帧时钟自己推，暂停停住，切歌/Seek 重锚
     var anchorPos by remember { mutableStateOf(lyricPositionMs) }
@@ -1588,39 +1565,12 @@ private fun FullscreenStageDialog(
         label = "stageLevel",
     )
 
-    // 3.01：舞台底色按舞台全分开——用户定「只有全部不一样，才会知道不同」，细微差别没人分辨。
-    // 演唱会暗红紫底、剧院暖金棕底、星空舞台留黑底；星星也按舞台分（剧院无星、演唱会 60 颗、星空舞台 150 颗），
-    // 不再三款全是黑星空只换字色。
-    // 3.03：新增三款——沙画暖沙底、游子归家深暖棕底、武侠冷青底；星星：沙画 0、游子 0、武侠 40（江湖夜空，比星空舞台少）。
-    val stageBackground = when (template.id) {
-        4 -> Color(0xFF1E0A1E) // 演唱会：暗红紫
-        5 -> Color(0xFF3A2A12) // 剧院：暖金棕（3.06：提亮一档，不再死黑）
-        6 -> Color.Black // 星空舞台：黑
-        15 -> Color(0xFF6B4F2A) // 沙画：亮暖沙（3.05：原来 #2A1F0D 太暗、手机上看着就是黑，改亮）
-        16 -> Color(0xFF1E1206) // 游子归家：深暖棕
-        17 -> Color(0xFF0A1A20) // 武侠：冷青
-        else -> Color.Black
-    }
-    // 3.5x 舞台主色（每款一个）：纵深光晕/地板反光/暗角都吃这个色，不再只用平色底
-    val stageAccent = when (template.id) {
-        4 -> Color(0xFFB967FF) // 演唱会：紫
-        5 -> Color(0xFFFFD98A) // 剧院：暖金
-        6 -> Color(0xFFFFB74D) // 星空舞台：暖橙
-        15 -> Color(0xFFE8C878) // 沙画：金沙
-        16 -> Color(0xFFFFD98A) // 游子归家：台灯暖金
-        17 -> Color(0xFFBFE8FF) // 武侠：寒光青白
-        else -> Color.White
-    }
-    // 星空：确定性种子（同首歌每次打开布局一致）；星空舞台星光密（150 颗）、演唱会 60 颗、武侠 40 颗、剧院/沙画/游子无星
-    val starCount = when (template.id) {
-        5 -> 0
-        15 -> 0
-        16 -> 0
-        4 -> 60
-        17 -> 40
-        6 -> 36 // 视频款留白多，星点只作细小空气颗粒，不抢歌词
-        else -> 150
-    }
+    // 只留星空舞台：黑底（2026-12-05：其余五款已删）。
+    val stageBackground = Color.Black
+    // 3.5x 舞台主色：纵深光晕/地板反光/暗角都吃这个色，不再只用平色底
+    val stageAccent = Color(0xFFFFB74D) // 星空舞台：暖橙
+    // 星空：确定性种子（同首歌每次打开布局一致）
+    val starCount = 36 // 视频款留白多，星点只作细小空气颗粒，不抢歌词
     val stars = remember(songKey, starCount) {
         val rnd = Random(songKey.hashCode().toLong())
         List(starCount) {
@@ -1721,95 +1671,31 @@ private fun FullscreenStageDialog(
                         center = Offset(size.width * star.x + dx, size.height * star.y + dy),
                     )
                 }
-                // 舞台布景（3.01）：按舞台画景，星空之后、光束之前；暂停时 timeSec 停住、景也停住
-                // 3.03：新增三款——沙画 / 游子归家 / 武侠
-                when (template.id) {
-                    4 -> drawConcertScenery(size.width, size.height, timeSec, smoothLevel)
-                    5 -> drawTheaterScenery(size.width, size.height, timeSec, smoothLevel)
-                    6 -> drawStarScenery(size.width, size.height, timeSec, template, songKey, current)
-                    15 -> drawSandPaintingScenery(size.width, size.height, timeSec, smoothLevel)
-                    16 -> drawWandererScenery(size.width, size.height, timeSec)
-                    17 -> drawWuxiaScenery(size.width, size.height, timeSec, smoothLevel)
-                }
-                // 射灯光锥（3.05：不再六款通用，按款分流——演唱会保留模板扫射光束；
-                // 3.50：星空舞台撤掉光束（视频里没有光锥，只有暖光晕，3.48 已画）；
-                // 剧院改一道暖金追光（单束慢摆）；沙画/游子/武侠不要通用光束，各靠自己的氛围光/台灯/剑气）
-                when (template.id) {
-                    4 -> if (template.spotlightColors.isNotEmpty()) {
-                        drawStageBeams(template, size.width, size.height, timeSec, smoothLevel, mood)
-                    }
-                    5 -> drawSingleSpotlight(size.width, size.height, timeSec, smoothLevel, mood)
-                }
+                // 舞台布景：星空布景，星空之后；暂停时 timeSec 停住、景也停住
+                drawStarScenery(size.width, size.height, timeSec, template, songKey, current)
+                // 星空舞台不画光束（视频里没有光锥，只有暖光晕，3.48 已画）
             }
-            // 歌词（居中；3.05：每款排版/衬底不同——演唱会贴在布景 LED 巨幕上、剧院落在舞台上、星空漂浮 3D、
-            // 沙画写在沙上、游子写在信纸上、武侠刻在竹林框住的石碑上；衬底只给游子加信纸，其余靠布景）
+            // 歌词（居中；星空漂浮 3D）
             Box(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                // 游子归家：信纸衬在字下（浅色信纸矩形、微斜 2°、圆角；左侧一道暖黄台灯光晕照在信纸上）
-                // 3.06：信纸 0.88×0.52 太大太空，缩到 0.78×0.44
-                if (template.id == 16) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(0.78f).fillMaxHeight(0.44f)
-                            .graphicsLayer { rotationZ = 2f }
-                            .background(Color(0xFFF5EAD0), RoundedCornerShape(12.dp)),
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize()
-                                .background(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color(0xFFFFE9B8).copy(alpha = 0.45f),
-                                            Color.Transparent,
-                                        ),
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                ),
-                        )
-                    }
-                }
                 AnimatedContent(
                     targetState = current,
                     transitionSpec = {
-                        // 3.48：星空舞台散词只淡入淡出（整块滑动会把散开的词一起拖走），其余五款照旧淡入+滑动+缩放
-                        if (template.id == 6) {
-                            fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(250))
-                        } else {
-                            (fadeIn(animationSpec = tween(350)) + slideInVertically(animationSpec = tween(350)) { it / 4 } + scaleIn(animationSpec = tween(350), initialScale = 0.92f)) togetherWith
-                                (fadeOut(animationSpec = tween(250)) + slideOutVertically(animationSpec = tween(250)) { -it / 4 } + scaleOut(animationSpec = tween(250), targetScale = 0.92f))
-                        }
+                        // 星空舞台散词只淡入淡出（整块滑动会把散开的词一起拖走）
+                        fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(250))
                     },
                     label = "stage-lyrics",
                 ) { idx ->
-                    if (template.id == 6) {
-                        // 3.48 星空舞台散词动力学排版（视频同款）：只排当前句，词散开、各跳各的
-                        StageScatterLyrics(
-                            lines = lines,
-                            currentIndex = idx,
-                            songKey = songKey,
-                            timeSec = timeSec,
-                            level = smoothLevel,
-                        )
-                    } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            // 3.06：演唱会 5 行歌词要全落在 LED 巨幕内，行距 20dp→12dp；其余五款不动
-                            verticalArrangement = Arrangement.spacedBy(if (template.id == 4) 12.dp else 20.dp),
-                        ) {
-                            for (offset in -2..2) {
-                                val line = lines.getOrNull(idx + offset) ?: continue
-                                StageLyricLine(
-                                    line = line,
-                                    template = template,
-                                    isCurrent = offset == 0,
-                                    dist = abs(offset),
-                                    isAbove = offset < 0,
-                                    level = smoothLevel,
-                                )
-                            }
-                        }
-                    }
+                    // 3.48 星空舞台散词动力学排版（视频同款）：只排当前句，词散开、各跳各的
+                    StageScatterLyrics(
+                        lines = lines,
+                        currentIndex = idx,
+                        songKey = songKey,
+                        timeSec = timeSec,
+                        level = smoothLevel,
+                    )
                 }
             }
             // 3.48 星空舞台左侧竖排 THEME（视频同款，左缘竖字）
@@ -1841,32 +1727,6 @@ private fun FullscreenStageDialog(
                     Text(text = "退出舞台", style = MaterialTheme.typography.bodyLarge, color = Color.White)
                 }
             }
-            // 3.47 舞台内切舞台：右上角列出全部六款舞台，点哪个就换成哪个（不退出舞台、不动 prevTemplateId，退出仍回进舞台前的模板）。
-            if (template.id != 6) Column(
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 68.dp, end = 16.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StageTemplateIds.forEachIndexed { i, id ->
-                    val selected = template.kvId == id
-                    Box(
-                        modifier = Modifier
-                            .background(
-                                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(14.dp),
-                            )
-                            .clickable { if (!selected) onStageChange(id) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = StageTemplateNames[i],
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
-                        )
-                    }
-                }
-            }
             // 底部细进度（复用波形进度条）
             MusicWaveProgress(
                 positionMs = positionMs,
@@ -1885,7 +1745,7 @@ private fun FullscreenStageDialog(
 // 无真节拍检测：节拍周期固定 0.55 秒，词与词之间相位错开，读起来像跟着节拍跳；暂停时 timeSec 停住、跳也停住。
 // 3.49 防堆叠：词不再纯随机撒点，改网格分格——每词一个格子（打乱顺序）、格内居中 + ±6% 抖动，字号夹在格内（宽/高各留 30%），
 // 保证相邻词不重叠；颜色亮白暖金轮换（用户 2026-11-18 定），挨近的词颜色不同也分得开。
-// 只改星空舞台（id 6），其余五款仍走 StageLyricLine 的 5 行排版。
+// 只留星空舞台一款。
 private data class StageScatterSlot(
     val xFrac: Float,
     val yFrac: Float,
@@ -2079,134 +1939,9 @@ private fun StageScatterLyrics(
 }
 
 @Composable
-private fun StageLyricLine(
-    line: LyricLine,
-    template: LyricVisualTemplate,
-    isCurrent: Boolean,
-    dist: Int,
-    isAbove: Boolean,
-    level: Float, // 3.5x：当前句辉光跟音乐呼吸
-) {
-    // 3.05：六款歌词排版各不同——字号：剧院/演唱会大字（×1.08/×1.05），其余照旧；
-    // 透视倾斜只留给星空舞台（漂浮 3D），其余五款一律平视、不倾斜；沙画斜体、像手写在沙上
-    val sizeScale = when (template.id) {
-        5 -> 1.08f // 剧院：大字
-        4 -> 1.05f // 演唱会：大字
-        else -> 1f
-    }
-    // 字号：当前句按句长 40–56sp，上下句按距离缩小
-    val baseSizeSp = when {
-        line.text.length <= 6 -> 56f
-        line.text.length <= 10 -> 48f
-        line.text.length <= 14 -> 44f
-        else -> 40f
-    } * sizeScale
-    val sizeSp = when (dist) {
-        0 -> baseSizeSp
-        1 -> baseSizeSp * 0.55f
-        else -> baseSizeSp * 0.4f
-    }
-    val alpha = when (dist) {
-        0 -> 1f
-        1 -> 0.5f
-        else -> 0.28f
-    }
-    // 透视：只有星空舞台保留 3D 倾斜（上行顶边后仰、下行底边后仰）；其余五款平视
-    val rotationX = if (template.id == 6) {
-        when {
-            isCurrent -> 0f
-            isAbove -> 16f * dist
-            else -> -16f * dist
-        }
-    } else 0f
-    val rotationZ = if (isCurrent && template.id == 6) -2f else 0f
-    // 当前句字色（3.05 各款给定）：演唱会亮白/亮青轮换、剧院暖金、星空冷白、沙画金沙、游子墨色、武侠冷白带青
-    val currentColor = when (template.id) {
-        5 -> Color(0xFFFFD98A)
-        6 -> Color(0xFFE8F4FF)
-        15 -> Color(0xFFE8C878).copy(alpha = 0.9f)
-        16 -> Color(0xFF3A2A1A)
-        17 -> Color(0xFFD0E8E0)
-        else -> template.glowColors.firstOrNull() ?: Color.White
-    }
-    // 邻行字色：游子写在浅色信纸上，邻行也用墨色（白字在信纸上看不见）；其余白字淡化
-    val neighborBase = if (template.id == 16) Color(0xFF3A2A1A) else Color.White
-    val fontStyle = if (template.id == 15) FontStyle.Italic else FontStyle.Normal
-    // 3.5x 当前句辉光：字背后一层柔光跟着音乐呼吸（亮度/模糊半径都随音量变），
-    // 游子是墨字写在信纸上，辉光改暖金（台灯光），不然黑影糊在纸上
-    val glowColor = if (template.id == 16) Color(0xFFFFD98A) else currentColor
-    val glowShadow = Shadow(
-        color = glowColor.copy(alpha = (0.35f + 0.35f * level).coerceIn(0f, 0.8f)),
-        blurRadius = 14f + 26f * level,
-    )
-    val breathScale = 1f + level * 0.02f
-    if (isCurrent) {
-        // 演唱会：当前句按词轮换亮白/亮青（LED 巨幕上的大字）；其余各款单色当前句
-        if (template.id == 4) {
-            val annotated = buildAnnotatedString {
-                val words = line.words
-                val concertColors = listOf(Color.White, Color(0xFF7DF9FF))
-                if (words.isEmpty()) {
-                    pushStyle(SpanStyle(color = Color.White))
-                    append(line.text)
-                    pop()
-                } else {
-                    words.forEachIndexed { i, word ->
-                        pushStyle(SpanStyle(color = concertColors[i % 2]))
-                        append(word.text)
-                        pop()
-                    }
-                }
-            }
-            Text(
-                text = annotated,
-                fontSize = sizeSp.sp,
-                fontWeight = FontWeight.Bold,
-                fontStyle = fontStyle,
-                textAlign = TextAlign.Center,
-                style = TextStyle(shadow = glowShadow),
-                modifier = Modifier.graphicsLayer {
-                    this.rotationX = rotationX
-                    this.rotationZ = rotationZ
-                    scaleX = breathScale
-                    scaleY = breathScale
-                },
-            )
-        } else {
-            Text(
-                text = line.text,
-                fontSize = sizeSp.sp,
-                fontWeight = FontWeight.Bold,
-                fontStyle = fontStyle,
-                color = currentColor,
-                textAlign = TextAlign.Center,
-                style = TextStyle(shadow = glowShadow),
-                modifier = Modifier.graphicsLayer {
-                    this.rotationX = rotationX
-                    this.rotationZ = rotationZ
-                    scaleX = breathScale
-                    scaleY = breathScale
-                },
-            )
-        }
-    } else {
-        Text(
-            text = line.text,
-            fontSize = sizeSp.sp,
-            fontWeight = FontWeight.Normal,
-            fontStyle = fontStyle,
-            color = neighborBase.copy(alpha = alpha),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.graphicsLayer {
-                this.rotationX = rotationX
-                this.alpha = alpha
-            },
-        )
-    }
-}
 
 // 3.5x 纵深打底：平色底 → 三段纵深渐变（顶暗、中亮、底近黑）+ 中央氛围光晕（跟歌取色、跟音乐呼吸）
-// + 地板（地平线光带 + 主色反光晕）+ 暗角。六款共用，底色/主色按款走；
+// + 地板（地平线光带 + 主色反光晕）+ 暗角。
 // 原来的整块平色底是“廉价感”头号来源，先换掉它。
 private fun DrawScope.drawStageDepth(
     width: Float,
@@ -2340,326 +2075,9 @@ private fun DrawScope.drawFestivalDecor(width: Float, height: Float, timeSec: Fl
     }
 }
 
-// 3.05 剧院单束追光：一道暖金追光从顶部打下来、慢摆（周期 9 秒、幅度 0.10 宽），不再是三道彩色扫射；
-// 光源横向位置按正弦慢摆，暂停时 timeSec 停住、光也停住。只在剧院（id 5）画。
-// 3.5x：改成体积光——每道光分三层画（宽雾层 / 中层 / 亮核，越往里越窄越亮）+ 顶部光源晕 +
-// 地板光池，亮度/宽度跟着音乐起伏，色相往封面主色偏 20%；原来一道扁平三角看着像 PPT。
-private fun DrawScope.drawSingleSpotlight(
-    width: Float,
-    height: Float,
-    timeSec: Float,
-    level: Float,
-    mood: SongMood,
-) {
-    if (width <= 0f || height <= 0f) return
-    val sweep = sin(timeSec * (2f * Math.PI.toFloat()) / 9f) * 0.10f
-    val sx = width * (0.5f + sweep)
-    val tinted = mood.accent?.let { mixStageColor(Color(0xFFFFD98A), it, 0.20f) } ?: Color(0xFFFFD98A)
-    val beat = 1f + level * 0.35f
-    val alphaScale = 0.75f + level * 0.5f
-    val baseHalf = width * 0.14f * beat // 3.06：追光做亮做宽（半宽 0.10→0.14 宽）
-    for ((wF, aF) in listOf(1.9f to 0.20f, 1.25f to 0.45f, 0.62f to 1.0f)) {
-        val half = baseHalf * wF
-        val path = Path().apply {
-            moveTo(sx, 0f)
-            lineTo(sx - half, height)
-            lineTo(sx + half, height)
-            close()
-        }
-        val brush = Brush.linearGradient(
-            colors = listOf(
-                tinted.copy(alpha = (0.34f * aF * alphaScale).coerceIn(0f, 0.6f)), // 3.06：追光顶端 0.22→0.34
-                tinted.copy(alpha = (0.14f * aF * alphaScale).coerceIn(0f, 0.4f)), // 3.06：中段 0.08→0.14
-                Color.Transparent,
-            ),
-            start = Offset(sx, 0f),
-            end = Offset(sx, height),
-        )
-        drawPath(path, brush)
-    }
-    // 顶部光源晕
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(tinted.copy(alpha = (0.30f * alphaScale).coerceIn(0f, 0.5f)), Color.Transparent),
-            center = Offset(sx, 0f),
-            radius = 56.dp.toPx(),
-        ),
-        radius = 56.dp.toPx(),
-        center = Offset(sx, 0f),
-    )
-    // 地板光池：追光落在地板上的亮斑
-    drawOval(
-        brush = Brush.radialGradient(
-            colors = listOf(tinted.copy(alpha = (0.18f + level * 0.14f).coerceIn(0f, 0.4f)), Color.Transparent),
-            center = Offset(sx, height * 0.97f),
-            radius = baseHalf * 1.4f,
-        ),
-        topLeft = Offset(sx - baseHalf * 1.4f, height * 0.97f - 12.dp.toPx()),
-        size = Size(baseHalf * 2.8f, 24.dp.toPx()),
-    )
-}
 
-// 2.99 镜台光束：复用 2.98 drawSpotlights 的画法（每色一道，从顶部窄点打下来、向底部张开，顶端亮、向底部渐隐；
-// 光源横向位置按正弦扫动，周期与幅度走模板，暂停时 timeSec 停住、光也停住）。
-// 3.05：只在演唱会（id 4，三道红/蓝/紫 4 秒扫）与星空舞台（id 6，两道冷白淡蓝 6 秒扫）画；其余四款不再走这里。
-// 3.5x：改成体积光——三层（宽雾 / 中层 / 亮核）+ 顶部光源晕 + 地板光池 + 束内尘埃，光柱有了厚度；
-// 亮度/宽度跟着音乐起伏，色相往封面主色偏 25%。
-private fun DrawScope.drawStageBeams(
-    template: LyricVisualTemplate,
-    width: Float,
-    height: Float,
-    timeSec: Float,
-    level: Float,
-    mood: SongMood,
-) {
-    val colors = template.spotlightColors
-    if (colors.isEmpty() || width <= 0f || height <= 0f) return
-    val count = colors.size
-    val beat = 1f + level * 0.45f
-    val alphaScale = 0.75f + level * 0.5f
-    for (i in colors.indices) {
-        val baseX = (i + 0.5f) / count
-        val phase = i * 2.1f
-        val sweep = sin(timeSec * (2f * Math.PI.toFloat()) / template.spotlightSweepPeriodSec + phase) * template.spotlightSweepAmp
-        val sx = width * (baseX + sweep)
-        val tinted = mood.accent?.let { mixStageColor(colors[i], it, 0.25f) } ?: colors[i]
-        val baseHalf = width * 0.16f * beat
-        for ((wF, aF) in listOf(1.9f to 0.20f, 1.25f to 0.45f, 0.62f to 1.0f)) {
-            val half = baseHalf * wF
-            val path = Path().apply {
-                moveTo(sx, 0f)
-                lineTo(sx - half, height)
-                lineTo(sx + half, height)
-                close()
-            }
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    tinted.copy(alpha = (template.spotlightAlpha * aF * alphaScale).coerceIn(0f, 0.6f)),
-                    tinted.copy(alpha = (template.spotlightAlpha * 0.35f * aF * alphaScale).coerceIn(0f, 0.4f)),
-                    Color.Transparent,
-                ),
-                start = Offset(sx, 0f),
-                end = Offset(sx, height),
-            )
-            drawPath(path, brush)
-        }
-        // 顶部光源晕
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tinted.copy(alpha = (0.30f * alphaScale).coerceIn(0f, 0.5f)), Color.Transparent),
-                center = Offset(sx, 0f),
-                radius = 56.dp.toPx(),
-            ),
-            radius = 56.dp.toPx(),
-            center = Offset(sx, 0f),
-        )
-        // 地板光池：光束落在地板上的亮斑
-        drawOval(
-            brush = Brush.radialGradient(
-                colors = listOf(tinted.copy(alpha = (0.16f + level * 0.14f).coerceIn(0f, 0.4f)), Color.Transparent),
-                center = Offset(sx, height * 0.97f),
-                radius = baseHalf * 1.4f,
-            ),
-            topLeft = Offset(sx - baseHalf * 1.4f, height * 0.97f - 12.dp.toPx()),
-            size = Size(baseHalf * 2.8f, 24.dp.toPx()),
-        )
-        // 束内尘埃：5 颗微粒在光柱里缓缓下落
-        for (j in 0 until 5) {
-            val seed = i * 13f + j * 7.7f
-            val dy = ((timeSec * 0.05f + j * 0.19f) % 1f) * height
-            val dx = sx + sin(timeSec * 0.9f + seed) * baseHalf * 0.45f
-            drawCircle(
-                color = tinted.copy(alpha = 0.14f),
-                radius = 1.4.dp.toPx(),
-                center = Offset(dx, dy),
-            )
-        }
-    }
-}
 
-// 3.01 舞台布景——用户定：三款各有自己的景，随着唱歌在变，不是只有歌词在变；背景舞台效果千变万化。
-// 演唱会：LED 巨幕（顶部均衡器条，随时间跳动）+ 灯柱（两侧竖光柱，亮度脉动）+ 观众剪影（底部人头/举手，左右轻摇）。
-// 3.05：巨幕放大成歌词的底——歌词贴在巨幕上（屏从 0.12 盖到 0.72 高，歌词居中正好落在屏里）；
-// 均衡器条只留在屏顶一带（屏顶 30% 内跳动），不再占满整屏，免得跟歌词打架。
-private fun DrawScope.drawConcertScenery(width: Float, height: Float, timeSec: Float, level: Float) {
-    // LED 巨幕：顶部一块屏，16 根竖条按时间跳动，红蓝紫轮换
-    // 3.06：巨幕放大成歌词的底（0.12–0.72→0.08–0.78 高），歌词 5 行贴在屏内、当前句在屏中央，不再悬在屏下
-    val screenTop = height * 0.08f
-    val screenBottom = height * 0.78f
-    val screenLeft = width * 0.07f
-    val screenRight = width * 0.93f
-    val screenH = screenBottom - screenTop
-    drawRoundRect(
-        color = Color(0xFF0D0610),
-        topLeft = Offset(screenLeft, screenTop),
-        size = Size(screenRight - screenLeft, screenH),
-        cornerRadius = CornerRadius(12.dp.toPx()),
-    )
-    // 3.5x 巨幕描边光：三层描边（越往外越淡越宽），屏有了厚度，不再是一块死黑板
-    for ((strokeW, a) in listOf(10.dp.toPx() to 0.05f, 6.dp.toPx() to 0.10f, 2.dp.toPx() to 0.28f)) {
-        drawRoundRect(
-            color = Color(0xFFB967FF).copy(alpha = a),
-            topLeft = Offset(screenLeft, screenTop),
-            size = Size(screenRight - screenLeft, screenH),
-            cornerRadius = CornerRadius(12.dp.toPx()),
-            style = Stroke(width = strokeW),
-        )
-    }
-    // 3.5x 巨幕扫光：一道淡亮横线缓慢扫过屏幕，像 LED 在刷新
-    val scanY = screenTop + ((timeSec * 0.05f) % 1f) * screenH
-    drawRect(
-        color = Color.White.copy(alpha = 0.06f),
-        topLeft = Offset(screenLeft, scanY),
-        size = Size(screenRight - screenLeft, 3.dp.toPx()),
-    )
-    val barColors = listOf(Color(0xFFFF3131), Color(0xFF2979FF), Color(0xFFB967FF))
-    val barCount = 16
-    val barW = (screenRight - screenLeft) / barCount
-    val barBottom = screenTop + screenH * 0.30f
-    for (i in 0 until barCount) {
-        // 3.5x 均衡器跟着音乐跳：振幅由音量定，轻声时小、重拍时冲到顶
-        val pulse = (0.12f + (0.15f + 0.85f * level) * abs(sin(timeSec * 2.2f + i * 0.9f))).coerceIn(0f, 1f)
-        val bh = screenH * 0.22f * pulse
-        val bx = screenLeft + i * barW + barW * 0.15f
-        drawRoundRect(
-            color = barColors[i % 3].copy(alpha = 0.85f),
-            topLeft = Offset(bx, barBottom - bh),
-            size = Size(barW * 0.7f, bh),
-            cornerRadius = CornerRadius(4.dp.toPx()),
-        )
-    }
-    // 灯柱：两侧竖光柱，下亮上暗，亮度随时间脉动
-    for (side in 0..1) {
-        val cx = if (side == 0) width * 0.03f else width * 0.97f
-        val glow = 0.10f + 0.08f * sin(timeSec * 1.6f + side * 2.0f)
-        val brush = Brush.verticalGradient(
-            colors = listOf(Color(0xFFFF3131).copy(alpha = glow), Color.Transparent),
-            startY = height,
-            endY = height * 0.25f,
-        )
-        drawRect(
-            brush = brush,
-            topLeft = Offset(cx - 14.dp.toPx(), height * 0.25f),
-            size = Size(28.dp.toPx(), height * 0.75f),
-        )
-    }
-    // 观众剪影：底部一排人头 + 几只举手，左右轻摇
-    val baseY = height * 0.92f
-    val headR = 14.dp.toPx()
-    for (i in 0 until 14) {
-        val fx = (i + 0.5f) / 14f
-        val sway = sin(timeSec * 0.9f + i * 1.3f) * 4.dp.toPx()
-        val hx = width * fx + sway
-        drawCircle(
-            color = Color.Black.copy(alpha = 0.6f),
-            radius = headR,
-            center = Offset(hx, baseY),
-        )
-        if (i % 3 == 1) {
-            drawRoundRect(
-                color = Color.Black.copy(alpha = 0.6f),
-                topLeft = Offset(hx + headR * 0.4f, baseY - headR * 3.2f),
-                size = Size(7.dp.toPx(), headR * 2.2f),
-                cornerRadius = CornerRadius(3.dp.toPx()),
-            )
-        }
-    }
-    // 3.02 新颖：彩带雨——24 片彩色纸片从顶部飘落、旋转（确定性位置，同首歌一致）；观众手机灯——观众区一排小亮点明灭，像举起的手机灯
-    val confettiColors = listOf(Color(0xFFFF3131), Color(0xFF2979FF), Color(0xFFB967FF), Color(0xFFFFD98A), Color(0xFF39FF14))
-    for (i in 0 until 24) {
-        val seed = i * 37.7f
-        val fx = 0.08f + abs(sin(seed)) * 0.84f // 3.06：彩带横向收进 0.08–0.92，左边缘不再有孤立彩色小方块
-        val fallSpeed = 0.05f + abs(sin(seed * 1.3f)) * 0.06f // 每秒下落的高度分数
-        val fy = ((timeSec * fallSpeed + abs(cos(seed * 2.1f))) % 1f) * height
-        val swayX = sin(timeSec * 1.1f + seed) * 12.dp.toPx()
-        val pieceW = 8.dp.toPx()
-        val pieceH = 5.dp.toPx()
-        drawRect(
-            color = confettiColors[i % 5].copy(alpha = 0.85f),
-            topLeft = Offset(width * fx + swayX - pieceW / 2f, fy),
-            size = Size(pieceW, pieceH),
-        )
-    }
-    for (i in 0 until 10) {
-        val fx = (i + 0.5f) / 10f
-        val twinkle = 0.35f + 0.65f * abs(sin(timeSec * 1.8f + i * 2.4f))
-        drawCircle(
-            color = Color(0xFFFFF6D8).copy(alpha = twinkle),
-            radius = 3.dp.toPx(),
-            center = Offset(width * fx, height * 0.86f + sin(timeSec * 0.8f + i) * 3.dp.toPx()),
-        )
-    }
-}
 
-// 剧院：红色帷幕（两侧垂褶，轻摆）+ 暖金追光（顶部中央一大团暖光，左右轻摇）+ 舞台地板（底部木纹横板）。
-private fun DrawScope.drawTheaterScenery(width: Float, height: Float, timeSec: Float, level: Float) {
-    // 舞台地板：底部一块暖棕木板，横纹
-    val floorTop = height * 0.80f
-    drawRect(
-        color = Color(0xFF4A3018), // 3.06：地板提亮
-        topLeft = Offset(0f, floorTop),
-        size = Size(width, height - floorTop),
-    )
-    for (i in 1..3) {
-        val fy = floorTop + (height - floorTop) * i / 4f
-        drawLine(
-            color = Color(0xFF241505),
-            start = Offset(0f, fy),
-            end = Offset(width, fy),
-            strokeWidth = 2.dp.toPx(),
-        )
-    }
-    drawLine(
-        color = Color(0xFFFFD98A).copy(alpha = 0.5f),
-        start = Offset(0f, floorTop),
-        end = Offset(width, floorTop),
-        strokeWidth = 3.dp.toPx(),
-    )
-    // 红色帷幕：左右两幅，垂褶（每褶中间亮、两边暗的渐变，像布的褶皱），轻摆
-    // 3.5x：原来是深浅红竖条交替的平板，看着像贴纸；改成每褶一道横向渐变，布有了厚度
-    val curtainW = width * 0.13f
-    for (side in 0..1) {
-        val sway = sin(timeSec * 0.7f + side * 1.5f) * 3.dp.toPx()
-        val cx0 = if (side == 0) 0f + sway else width - curtainW + sway
-        val folds = 5
-        for (f in 0 until folds) {
-            val fx = cx0 + curtainW * f / folds
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF6E0F0F), Color(0xFFC22E2E), Color(0xFF6E0F0F)), // 3.06：幕布暗红→亮一点的红
-                    startX = fx,
-                    endX = fx + curtainW / folds,
-                ),
-                topLeft = Offset(fx, 0f),
-                size = Size(curtainW / folds, height * 0.82f),
-            )
-        }
-    }
-    // 暖金追光：顶部中央一大团暖光，左右轻摇
-    val spotX = width * 0.5f + sin(timeSec * 0.5f) * width * 0.12f
-    val glowBrush = Brush.radialGradient(
-        colors = listOf(Color(0xFFFFD98A).copy(alpha = 0.50f), Color.Transparent), // 3.06：暖金光晕 0.35→0.50
-        center = Offset(spotX, height * 0.12f),
-        radius = width * 0.55f, // 3.06：光晕范围加大
-    )
-    drawRect(brush = glowBrush, size = Size(width, height))
-    // 3.02 新颖：脚灯——舞台前沿一排暖黄小灯，亮度逐个明灭，像真正的剧院脚灯（floorTop 是本函数开头已定义的地板顶线）
-    // 3.5x：脚灯亮度跟着音乐走，重拍时更亮
-    for (i in 0 until 9) {
-        val fx = (i + 0.5f) / 9f
-        val glow = ((0.55f + 0.45f * sin(timeSec * 1.4f + i * 1.9f)) * (0.7f + 0.5f * level)).coerceIn(0f, 1f)
-        drawCircle(
-            color = Color(0xFFFFD98A).copy(alpha = 0.25f * glow),
-            radius = 10.dp.toPx(),
-            center = Offset(width * fx, floorTop),
-        )
-        drawCircle(
-            color = Color(0xFFFFE9B8).copy(alpha = glow),
-            radius = 4.dp.toPx(),
-            center = Offset(width * fx, floorTop),
-        )
-    }
-}
 
 // 星空舞台：星轨（三条椭圆星轨，缓慢旋转）+ 月光（右上月盘 + 光晕，光晕轻脉动）。
 // 3.50 星空舞台背景按视频走：视频里没有月亮/星轨/银河/彗星/点块/光束，只有暗底 + 暖橙光晕 + 细网格 + 细线装饰 + 小星点。
@@ -2690,404 +2108,9 @@ private fun DrawScope.drawStarScenery(
     drawDecorations(lineIndex, songKey.hashCode(), width, height, template)
 }
 
-// 3.03 沙画：暖沙底 + 沙粒流动成画 + 沙画手。
-// 3.05：底色改亮（#6B4F2A，见 stageBackground）；暖沙氛围光做亮。3.06 已废弃 3.05 的 160 颗随机流动沙粒与手尖亮痕，见下。
-// 3.06 沙画重做：沙子真的画出完整的画——三幅画循环（爱心 → 飞鸟 → 花朵），每幅 50 秒：画 22 秒、停留 20 秒、化 8 秒。
-// 一首歌（3 分钟）能画完 3 幅以上。轮廓点列预先按参数 t 均匀采样；画的进度 p = 画内时间 / 22 秒，t <= p 的沙粒显示，
-// 靠近画笔尖的几颗更亮、稍大；停留期全显；化解期按 t 倒序淡出。160 颗随机流动沙粒全部撤掉，只留约 20 颗极淡背景沙尘。
-// 手：手臂（右下斜伸的深色粗条 + 暖色内芯）+ 手掌椭圆 + 指尖亮沙，跟着画笔尖（t = p 处）走，朝向沿轮廓切线；
-// 化解期手淡出、下一幅开始时在新起点淡入。时间基准 timeSec（暂停时停住）。
-// 画的序号 = (timeSec / 50f).toInt() % 3，画内时间 = timeSec % 50f。
-private fun sandShapePoints(shape: Int, width: Float, height: Float): List<Offset> {
-    val cx = width * 0.5f
-    val cy = height * 0.42f
-    val points = ArrayList<Offset>()
-    when (shape) {
-        0 -> {
-            // 爱心：参数方程心形轮廓，x = 16sin³t、y = 13cos t − 5cos2t − 2cos3t − cos4t；约 120 颗。
-            // 实测 y 取值约 −17..11.9（跨度 29，中点 −2.5），x 跨度 32；用统一缩放（取宽/高方向的较小值）
-            // 居中放到宽约 55%、高约 40% 的中央区域，心形比例不拉长。
-            val scale = minOf(width * 0.55f / 32f, height * 0.40f / 29f)
-            for (i in 0 until 120) {
-                val t = i / 120f * 2f * PI.toFloat()
-                val x = 16f * sin(t) * sin(t) * sin(t)
-                val y = 13f * cos(t) - 5f * cos(2f * t) - 2f * cos(3f * t) - cos(4f * t)
-                points.add(Offset(cx + x * scale, cy - (y + 2.5f) * scale))
-            }
-            // 内部小弧线：约 20 颗，爱心内部上半一道小弧
-            val arcCx = cx
-            val arcCy = cy - height * 0.02f
-            val arcRx = width * 0.09f
-            val arcRy = height * 0.05f
-            for (i in 0 until 20) {
-                val a = (200f + i / 20f * 140f) * PI.toFloat() / 180f
-                points.add(Offset(arcCx + cos(a) * arcRx, arcCy + sin(a) * arcRy))
-            }
-        }
-        1 -> {
-            // 飞鸟：左右翼弧各约 40 颗（上弯拱形，像张开的翅膀）+ 身体短弧约 20 颗，共约 100 颗
-            val wingRy = height * 0.12f
-            for (side in listOf(-1f, 1f)) {
-                val wingCx = cx + side * width * 0.11f
-                val wingCy = cy + height * 0.06f
-                val wingRx = width * 0.15f
-                for (i in 0 until 40) {
-                    val a = (200f + i / 40f * 140f) * PI.toFloat() / 180f
-                    points.add(Offset(wingCx + cos(a) * wingRx, wingCy + sin(a) * wingRy))
-                }
-            }
-            val bodyCx = cx
-            val bodyCy = cy + height * 0.03f
-            for (i in 0 until 20) {
-                val a = (20f + i / 20f * 140f) * PI.toFloat() / 180f
-                points.add(Offset(bodyCx + cos(a) * width * 0.055f, bodyCy + sin(a) * height * 0.04f))
-            }
-        }
-        else -> {
-            // 花朵：中心小圆约 25 颗 + 5 片花瓣（每片椭圆弧轮廓约 15 颗）+ 一根茎（竖弧约 15 颗），共约 115 颗
-            val centerR = width * 0.05f
-            for (i in 0 until 25) {
-                val a = i / 25f * 2f * PI.toFloat()
-                points.add(Offset(cx + cos(a) * centerR, cy + sin(a) * centerR))
-            }
-            for (petal in 0 until 5) {
-                val petalAngle = petal / 5f * 2f * PI.toFloat() - PI.toFloat() / 2f
-                val petalCx = cx + cos(petalAngle) * width * 0.11f
-                val petalCy = cy + sin(petalAngle) * height * 0.11f
-                val rx = width * 0.065f
-                val ry = height * 0.09f
-                for (i in 0 until 15) {
-                    val a = i / 15f * 2f * PI.toFloat()
-                    val lx = cos(a) * rx
-                    val ly = sin(a) * ry
-                    val px = petalCx + lx * cos(petalAngle) - ly * sin(petalAngle)
-                    val py = petalCy + lx * sin(petalAngle) + ly * cos(petalAngle)
-                    points.add(Offset(px, py))
-                }
-            }
-            for (i in 0 until 15) {
-                val t = i / 15f
-                val sx = cx + sin(t * PI.toFloat()) * width * 0.01f
-                val sy = cy + height * 0.16f + t * height * 0.16f
-                points.add(Offset(sx, sy))
-            }
-        }
-    }
-    return points
-}
 
-private fun DrawScope.drawSandPaintingScenery(width: Float, height: Float, timeSec: Float, level: Float) {
-    // 暖沙氛围光：中央一大团暖金光晕，照亮整幅沙画（沙画不再用通用光束，靠这团光）
-    // 3.5x：光晕跟着音乐呼吸
-    val sandGlow = Brush.radialGradient(
-        colors = listOf(Color(0xFFF0C878).copy(alpha = (0.20f + 0.06f * level).coerceIn(0f, 0.35f)), Color.Transparent),
-        center = Offset(width * 0.5f, height * 0.42f),
-        radius = width * 0.62f,
-    )
-    drawRect(brush = sandGlow, size = Size(width, height))
-    // 背景沙尘：约 20 颗极淡，缓慢漂移做氛围，不抢戏
-    for (i in 0 until 20) {
-        val seed = i * 17.31f
-        val px = width * abs(sin(seed)) + sin(timeSec * 0.10f + seed) * 6.dp.toPx()
-        val py = height * abs(cos(seed * 1.3f)) + cos(timeSec * 0.08f + seed) * 5.dp.toPx()
-        drawCircle(
-            color = Color(0xFFE8C878).copy(alpha = 0.10f + 0.05f * abs(sin(seed * 2.7f))),
-            radius = (1.2f + abs(sin(seed * 3.1f)) * 1.0f).dp.toPx(),
-            center = Offset(px, py),
-        )
-    }
-    // 三幅画循环：画 22 秒、停留 20 秒、化 8 秒
-    val shape = (timeSec / 50f).toInt() % 3
-    val inCycle = timeSec % 50f
-    val points = sandShapePoints(shape, width, height)
-    val total = points.size
-    val center = Offset(width * 0.5f, height * 0.42f)
-    val maxDist = width * 0.30f
-    var tipIndex = total - 1
-    var tipPoint: Offset = points.last()
-    when {
-        inCycle < 22f -> {
-            // 画：进度 p = 画内时间 / 22 秒，t <= p 的沙粒显示，靠近画笔尖的几颗更亮、稍大
-            val p = inCycle / 22f
-            tipIndex = (total * p).toInt().coerceIn(0, total - 1)
-            tipPoint = points[tipIndex]
-            for (i in 0..tipIndex) {
-                val dx = points[i].x - center.x
-                val dy = points[i].y - center.y
-                val dist = sqrt(dx * dx + dy * dy)
-                val centerFade = 1f - (dist / maxDist).coerceIn(0f, 1f) * 0.25f
-                val nearTip = (tipIndex - i).coerceAtMost(8)
-                val tipBoost = (1f - nearTip / 8f) * 0.25f
-                val radiusDp = 1.6f + abs(sin(i * 3.1f)) * 1.2f + if (tipIndex - i <= 3) 1.0f else 0f
-                drawCircle(
-                    color = Color(0xFFE8C878).copy(alpha = ((0.60f + tipBoost) * centerFade).coerceIn(0f, 1f)),
-                    radius = radiusDp.dp.toPx(),
-                    center = points[i],
-                )
-            }
-        }
-        inCycle < 42f -> {
-            // 停留：整幅画完整可见 20 秒
-            tipIndex = total - 1
-            tipPoint = points.last()
-            for (i in points.indices) {
-                val dx = points[i].x - center.x
-                val dy = points[i].y - center.y
-                val dist = sqrt(dx * dx + dy * dy)
-                val centerFade = 1f - (dist / maxDist).coerceIn(0f, 1f) * 0.25f
-                drawCircle(
-                    color = Color(0xFFE8C878).copy(alpha = (0.85f * centerFade).coerceIn(0f, 1f)),
-                    radius = (1.6f + abs(sin(i * 3.1f)) * 2.2f).dp.toPx(),
-                    center = points[i],
-                )
-            }
-        }
-        else -> {
-            // 化：8 秒按 t 倒序淡出（后画的先化）
-            val dissolveP = (inCycle - 42f) / 8f
-            tipIndex = total - 1
-            tipPoint = points.last()
-            for (i in points.indices) {
-                val t = i / total.toFloat()
-                val start = (1f - t) * 0.5f
-                val remain = 1f - ((dissolveP - start) / 0.5f).coerceIn(0f, 1f)
-                if (remain <= 0f) continue
-                val dx = points[i].x - center.x
-                val dy = points[i].y - center.y
-                val dist = sqrt(dx * dx + dy * dy)
-                val centerFade = 1f - (dist / maxDist).coerceIn(0f, 1f) * 0.25f
-                drawCircle(
-                    color = Color(0xFFE8C878).copy(alpha = (0.85f * remain * centerFade).coerceIn(0f, 1f)),
-                    radius = (1.6f + abs(sin(i * 3.1f)) * 2.2f).dp.toPx(),
-                    center = points[i],
-                )
-            }
-        }
-    }
-    // 沙画手：跟着画笔尖走，朝向沿轮廓切线；化解期淡出、下一幅开始时在新起点淡入
-    val handAlpha = when {
-        inCycle < 22f -> (inCycle / 1.5f).coerceIn(0f, 1f)
-        inCycle < 42f -> 0.9f
-        else -> (1f - (inCycle - 42f) / 8f).coerceIn(0f, 1f)
-    }
-    if (handAlpha > 0.01f) {
-        val tip = tipPoint
-        val prev = points[(tipIndex - 1).coerceAtLeast(0)]
-        val dx = tip.x - prev.x
-        val dy = tip.y - prev.y
-        val len = sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
-        val tx = dx / len
-        val ty = dy / len
-        // 手掌在指尖后方 24dp 处（沿切线反方向）
-        val palm = Offset(tip.x - tx * 24.dp.toPx(), tip.y - ty * 24.dp.toPx())
-        // 手臂：从画面右下斜伸出的深色粗条 + 暖色内芯（不再是一道黑斜条）
-        drawLine(
-            color = Color(0xFF2A1A08).copy(alpha = 0.95f * handAlpha),
-            start = Offset(width * 0.96f, height * 1.02f),
-            end = palm,
-            strokeWidth = 20.dp.toPx(),
-        )
-        drawLine(
-            color = Color(0xFF8A5A30).copy(alpha = 0.85f * handAlpha),
-            start = Offset(width * 0.96f, height * 1.02f),
-            end = palm,
-            strokeWidth = 13.dp.toPx(),
-        )
-        // 手掌：椭圆轮廓
-        drawOval(
-            color = Color(0xFF3A2410).copy(alpha = 0.95f * handAlpha),
-            topLeft = Offset(palm.x - 17.dp.toPx(), palm.y - 13.dp.toPx()),
-            size = Size(34.dp.toPx(), 26.dp.toPx()),
-        )
-        // 手指：手掌到指尖，肤色/暖色
-        drawLine(
-            color = Color(0xFFC68A4A).copy(alpha = 0.95f * handAlpha),
-            start = palm,
-            end = tip,
-            strokeWidth = 9.dp.toPx(),
-        )
-        // 指尖亮沙：一团亮金沙跟着画笔尖走
-        drawCircle(
-            color = Color(0xFFF0C878).copy(alpha = 0.35f * handAlpha),
-            radius = 18.dp.toPx(),
-            center = tip,
-        )
-        drawCircle(
-            color = Color(0xFFF0C878).copy(alpha = 0.65f * handAlpha),
-            radius = 10.dp.toPx(),
-            center = tip,
-        )
-        drawCircle(
-            color = Color(0xFFFFE9B8).copy(alpha = 0.95f * handAlpha),
-            radius = 5.dp.toPx(),
-            center = tip,
-        )
-    }
-}
 
-// 3.03 游子归家：暖黄灯下书桌——底部书桌剪影 + 桌上暖黄台灯（光晕轻脉动）+ 信纸与笔的剪影；窗外一轮月光。
-private fun DrawScope.drawWandererScenery(width: Float, height: Float, timeSec: Float) {
-    // 窗外月光：右上淡黄月盘 + 光晕（轻脉动）
-    val moonC = Offset(width * 0.82f, height * 0.10f)
-    val moonGlow = 0.10f + 0.04f * sin(timeSec * 0.6f)
-    drawCircle(
-        color = Color(0xFFFFF6D8).copy(alpha = moonGlow),
-        radius = 78.dp.toPx(), // 3.06：月亮光晕 52→78dp（月亮 ×1.5）
-        center = moonC,
-    )
-    drawCircle(
-        color = Color(0xFFFFF6D8),
-        radius = 39.dp.toPx(), // 3.06：月盘 26→39dp（×1.5）
-        center = moonC,
-    )
-    // 书桌剪影：底部一张书桌（桌面横条 + 桌身）
-    val deskTop = height * 0.82f
-    drawRect(
-        color = Color(0xFF3A2410),
-        topLeft = Offset(0f, deskTop),
-        size = Size(width, height * 0.04f),
-    )
-    drawRect(
-        color = Color(0xFF241505),
-        topLeft = Offset(0f, deskTop + height * 0.04f),
-        size = Size(width, height - deskTop - height * 0.04f),
-    )
-    drawLine(
-        color = Color(0xFFFFD98A).copy(alpha = 0.35f),
-        start = Offset(0f, deskTop),
-        end = Offset(width, deskTop),
-        strokeWidth = 2.dp.toPx(),
-    )
-    // 台灯：左桌角，灯座 + 灯杆 + 灯罩 + 暖光晕（轻脉动；3.05：光晕做亮做大——游子不要通用光束，靠这盏台灯照亮信纸）
-    // 3.5x：灯光加一点高频闪烁，像真灯泡的微光抖动
-    val lampX = width * 0.20f
-    val lampGlow = 0.28f + 0.06f * sin(timeSec * 0.8f) + 0.02f * sin(timeSec * 7.3f) + 0.015f * sin(timeSec * 13.7f)
-    drawCircle(
-        color = Color(0xFFFFD98A).copy(alpha = lampGlow),
-        radius = 143.dp.toPx(), // 3.06：台灯光晕 110→143dp（×1.3）
-        center = Offset(lampX, deskTop - 46.dp.toPx()),
-    )
-    drawRoundRect(
-        color = Color(0xFF1A0F02),
-        topLeft = Offset(lampX - 23.dp.toPx(), deskTop - 10.dp.toPx()),
-        size = Size(46.dp.toPx(), 10.dp.toPx()),
-        cornerRadius = CornerRadius(5.dp.toPx()),
-    )
-    drawLine(
-        color = Color(0xFF1A0F02),
-        start = Offset(lampX, deskTop - 10.dp.toPx()),
-        end = Offset(lampX, deskTop - 62.dp.toPx()),
-        strokeWidth = 5.dp.toPx(),
-    )
-    val shadePath = Path().apply {
-        moveTo(lampX - 34.dp.toPx(), deskTop - 62.dp.toPx())
-        lineTo(lampX + 34.dp.toPx(), deskTop - 62.dp.toPx())
-        lineTo(lampX + 21.dp.toPx(), deskTop - 94.dp.toPx())
-        lineTo(lampX - 21.dp.toPx(), deskTop - 94.dp.toPx())
-        close()
-    } // 3.06：灯罩/灯杆 ×1.3（26→34、72→94、48→62）
-    drawPath(shadePath, Color(0xFFFFD98A))
-    // 信纸：桌上中央偏右一封白信纸（微斜），上面两道灰字行；信纸边一支笔的剪影
-    val paperPath = Path().apply {
-        val px = width * 0.55f
-        val py = deskTop - 58.dp.toPx()
-        val pw = 90.dp.toPx()
-        val ph = 58.dp.toPx()
-        moveTo(px, py)
-        lineTo(px + pw, py - 6.dp.toPx())
-        lineTo(px + pw + 4.dp.toPx(), py + ph)
-        lineTo(px + 4.dp.toPx(), py + ph + 6.dp.toPx())
-        close()
-    }
-    drawPath(paperPath, Color(0xFFF5EFE0).copy(alpha = 0.92f))
-    drawLine(
-        color = Color(0xFF8A7A5A).copy(alpha = 0.6f),
-        start = Offset(width * 0.57f, deskTop - 44.dp.toPx()),
-        end = Offset(width * 0.63f, deskTop - 46.dp.toPx()),
-        strokeWidth = 1.5.dp.toPx(),
-    )
-    drawLine(
-        color = Color(0xFF8A7A5A).copy(alpha = 0.6f),
-        start = Offset(width * 0.57f, deskTop - 32.dp.toPx()),
-        end = Offset(width * 0.64f, deskTop - 34.dp.toPx()),
-        strokeWidth = 1.5.dp.toPx(),
-    )
-    drawLine(
-        color = Color(0xFF1A0F02),
-        start = Offset(width * 0.66f, deskTop - 12.dp.toPx()),
-        end = Offset(width * 0.71f, deskTop - 38.dp.toPx()),
-        strokeWidth = 3.dp.toPx(),
-    )
-}
 
-// 3.03 武侠：江湖意境——冷青底 + 明月 + 竹林剪影（竹叶轻摆）+ 剑气寒光（斜斜一道寒光缓慢扫动）。
-private fun DrawScope.drawWuxiaScenery(width: Float, height: Float, timeSec: Float, level: Float) {
-    // 明月：右上大月盘 + 光晕（轻脉动）
-    val moonC = Offset(width * 0.80f, height * 0.12f)
-    val moonGlow = 0.12f + 0.04f * sin(timeSec * 0.5f)
-    drawCircle(
-        color = Color(0xFFF0F8FF).copy(alpha = moonGlow),
-        radius = 72.dp.toPx(),
-        center = moonC,
-    )
-    drawCircle(
-        color = Color(0xFFF0F8FF),
-        radius = 36.dp.toPx(),
-        center = moonC,
-    )
-    // 剑气寒光：斜斜一道寒光，从左上到右下，缓慢扫动（位置随时间左右漂移），像剑气
-    // 3.05：加粗、加亮、扫幅做大——武侠不要通用光束，只留这一道剑气，斜扫过歌词区域（字层不动，布景层画剑气）
-    // 3.06：收细收暗（见下：半宽 8dp、alpha 0.20–0.28、亮核 1.5dp），3.05 的加粗加亮已废弃
-    val swordX = width * (0.30f + 0.45f * sin(timeSec * 0.14f))
-    val swordBrush = Brush.linearGradient(
-        colors = listOf(Color.Transparent, Color(0xFFBFE8FF).copy(alpha = (0.20f + 0.10f * level).coerceIn(0f, 0.4f)), Color(0xFFE8F8FF).copy(alpha = (0.28f + 0.12f * level).coerceIn(0f, 0.5f)), Color(0xFFBFE8FF).copy(alpha = (0.20f + 0.10f * level).coerceIn(0f, 0.4f)), Color.Transparent), // 3.06：剑气 0.42–0.55→0.20–0.28；3.5x：剑气亮度跟着音乐走
-        start = Offset(swordX - 90.dp.toPx(), 0f),
-        end = Offset(swordX + 90.dp.toPx(), 0f),
-    )
-    val swordPath = Path().apply {
-        val topX = swordX
-        val botX = swordX + width * 0.22f
-        moveTo(topX - 8.dp.toPx(), 0f) // 3.06：剑气半宽 16→8dp
-        lineTo(topX + 8.dp.toPx(), 0f)
-        lineTo(botX + 8.dp.toPx(), height * 0.85f)
-        lineTo(botX - 8.dp.toPx(), height * 0.85f)
-        close()
-    }
-    drawPath(swordPath, swordBrush)
-    // 剑气亮核：中央一道细亮线，剑气最亮处
-    drawLine(
-        color = Color(0xFFFFFFFF).copy(alpha = (0.22f + 0.08f * sin(timeSec * 1.1f) + 0.10f * level).coerceIn(0f, 0.45f)), // 3.06：亮核 0.55→0.22–0.30；3.5x：跟音乐走
-        start = Offset(swordX, 0f),
-        end = Offset(swordX + width * 0.22f, height * 0.85f),
-        strokeWidth = 1.5.dp.toPx(), // 3.06：亮核 3→1.5dp
-    )
-    // 竹林剪影：3.05 收拢到两侧、框住字区——左 4 根、右 4 根（原来 7 根横贯全屏，会穿过歌词）
-    val bambooCount = 8
-    for (i in 0 until bambooCount) {
-        val fx = if (i < 4) 0.04f + i * 0.055f else 0.78f + (i - 4) * 0.055f
-        val topY = height * (0.52f + abs(sin(i * 7.3f)) * 0.18f)
-        val bx = width * fx
-        drawRect(
-            color = Color(0xFF2A7A55), // 3.06：竹干深青黑→看得清的青绿
-            topLeft = Offset(bx - 3.dp.toPx(), topY),
-            size = Size(6.dp.toPx(), height - topY),
-        )
-        // 竹叶：竹顶两片细叶，角度随时间轻摆；3.5x：摆动幅度跟着音乐走
-        val sway = sin(timeSec * 0.7f + i * 1.9f) * (0.12f + 0.06f * level)
-        drawLine(
-            color = Color(0xFF4CAF7D), // 3.06：竹叶提亮成青绿
-            start = Offset(bx, topY + 6.dp.toPx()),
-            end = Offset(bx + (14.dp.toPx() * cos(0.6f + sway)), topY - 10.dp.toPx()),
-            strokeWidth = 2.dp.toPx(),
-        )
-        drawLine(
-            color = Color(0xFF4CAF7D), // 3.06：竹叶提亮成青绿
-            start = Offset(bx, topY + 10.dp.toPx()),
-            end = Offset(bx - (14.dp.toPx() * cos(0.6f - sway)), topY - 8.dp.toPx()),
-            strokeWidth = 2.dp.toPx(),
-        )
-    }
-}
 
 @Composable
 private fun LyricControlRow(
@@ -3709,11 +2732,12 @@ private val BreathModeNames = listOf("跟音乐", "慢呼吸", "涟漪")
 private val LyricTextColorNames = listOf("自动", "白色", "黑色", "主题色")
 private val LyricGlowModeNames = listOf("自动", "柔和", "快速", "脉冲")
 
-// 2.98 舞台钮：六款舞台模板的 id（演唱会 / 剧院 / 星空舞台 / 沙画 / 游子归家 / 武侠），点舞台钮按这个顺序循环
-private val StageTemplateIds = listOf("yanchanghui", "juyuan", "xingkongwutai", "shahua", "youzi", "wuxia")
-// 3.00：舞台名单独列——动效模板里不要舞台三款，舞台只在舞台弹窗里；LyricTemplateNames/Ids 从此不含舞台，舞台弹窗用这张名表
-// 3.03：新增三款艺术的、讲故事的舞台——沙画 / 游子归家 / 武侠
-private val StageTemplateNames = listOf("演唱会", "剧院", "星空舞台", "沙画", "游子归家", "武侠")
+// 2.98 舞台钮：只留星空舞台一款（2026-12-05：演唱会/剧院/沙画/游子归家/武侠已删）
+private val StageTemplateIds = listOf("xingkongwutai")
+// 2026-12-05 已删的五个舞台 id：旧存值落到星空舞台
+private val RemovedStageIds = listOf("yanchanghui", "juyuan", "shahua", "youzi", "wuxia")
+// 3.00：舞台名单独列——动效模板里不要舞台，舞台只在舞台弹窗里；LyricTemplateNames/Ids 从此不含舞台，舞台弹窗用这张名表
+private val StageTemplateNames = listOf("星空舞台")
 
 // 2.90 第 5 项 5A：词级动效模板——流光（默认）/ 青澜 / 星图 / 霓虹（2.91 替换第 4 款）/ 气泡 / 云阶 / 空间画布 / 雨天 / 四季 / 雾笺 / 町景 / 商籁（2.99 补 ICHIGOMUSIC 11 款里缺的 8 款）；3.00 起不含舞台三款（舞台只在舞台弹窗）
 private val LyricTemplateNames = listOf("流光", "青澜", "星图", "霓虹", "气泡", "云阶", "空间画布", "雨天", "四季", "雾笺", "町景", "商籁")
