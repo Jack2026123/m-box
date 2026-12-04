@@ -35,6 +35,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -133,7 +134,9 @@ object ReadingShelfStatusBar {
 private enum class AppTab(@StringRes val labelRes: Int, @DrawableRes val icon: Int) {
     HOME(R.string.tab_home, R.drawable.ic_tab_home),
     // 音乐：底部导航 🎵（用户 2026-12-04 定）：第 2 位，点一下进音乐页，占 pager 页。
-    MUSIC(R.string.tab_music, R.drawable.ic_config_music),
+    // 2026-12-04：图标换成用户定的弹吉他小黄鸭（ic_music_duck，圆形透明 PNG），
+    // 位图不用 tint（见下面两处 Icon 的 tint 分支），选中/未选中都用同一只鸭子。
+    MUSIC(R.string.tab_music, R.drawable.ic_music_duck),
     // 1.85：底部导航加阅读（WenCore 同款）：点 📖 直接进 Legado 书架，不占
     // pager 页（pagerTabs 把它过滤掉），选中态永远不落在它身上。
     // 1.87：网页源排在阅读后面（第 3 位），记录挪到网页源后面。
@@ -523,6 +526,8 @@ private fun MainContent() {
                                         Icon(
                                             painterResource(tab.icon),
                                             contentDescription = stringResource(tab.labelRes),
+                                            // 鸭子是位图：tint 会把它染成单色，必须用 Unspecified 原色显示。
+                                            tint = if (tab == AppTab.MUSIC) Color.Unspecified else LocalContentColor.current,
                                         )
                                     },
                                     label = if (selected) {
@@ -787,6 +792,8 @@ private fun MainContent() {
                                     Icon(
                                         painterResource(tab.icon),
                                         contentDescription = stringResource(tab.labelRes),
+                                        // 鸭子是位图：tint 会把它染成单色，必须用 Unspecified 原色显示。
+                                        tint = if (tab == AppTab.MUSIC) Color.Unspecified else LocalContentColor.current,
                                     )
                                 },
                                 label = { Text(stringResource(tab.labelRes)) },
