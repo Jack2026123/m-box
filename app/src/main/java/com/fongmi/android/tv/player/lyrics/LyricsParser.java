@@ -13,8 +13,10 @@ import java.util.regex.Pattern;
 public class LyricsParser {
 
     private static final Pattern TIME = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]");
-    private static final Pattern WORD_TIME = Pattern.compile("<\\d+,-?\\d+>");
-    private static final Pattern WORD_TOKEN = Pattern.compile("<(\\d+),(-?\\d+)>([^<]*)");
+    // 逐词标签两种格式：<start,dur> 与 YRC 的 <start,dur,flag>（如 QQ/网易逐字歌词的 <0,73,0>）；
+    // 旧正则只认两个数，三数标签既 strip 不掉、词也解析不出，会原样显示出来。
+    private static final Pattern WORD_TIME = Pattern.compile("<\\d+,-?\\d+(?:,-?\\d+)?>");
+    private static final Pattern WORD_TOKEN = Pattern.compile("<(\\d+),(-?\\d+)(?:,-?\\d+)?>([^<]*)");
     private static final long AUX_TOLERANCE_MS = 800;
     private static final List<String> CREDIT_BLOCKED_LABELS = List.of(
             "企划", "策划", "监制", "制作", "制作人", "出品", "发行", "统筹", "项目", "宣发", "推广", "营销", "文案", "封面", "设计", "摄影", "版权",

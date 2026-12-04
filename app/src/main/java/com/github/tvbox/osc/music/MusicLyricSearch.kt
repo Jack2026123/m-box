@@ -194,9 +194,9 @@ val cs = totalCs % 100
 return String.format("%02d:%02d.%02d", mm, ss, cs)
 }
 
-/** 候选预览：去时间标签后的前两行唱词。 */
+/** 候选预览：去时间标签后的前两行唱词（也去掉 YRC 毫秒词标签 <起始,时长[,标志]>）。 */
 fun previewOf(lrc: String): String {
-val tag = Regex("\\[\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?\\]|<\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?>")
+val tag = Regex("\\[\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?\\]|<\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?>|<\\d+,-?\\d+(?:,-?\\d+)?>")
 return lrc.lineSequence()
 .map { tag.replace(it, "").trim()}
 .filter { it.isNotEmpty()}
@@ -204,9 +204,9 @@ return lrc.lineSequence()
 .joinToString("\n")
 }
 
-/** 是否带逐词时间标签（<> 词标签）。 */
+/** 是否带逐词时间标签（<> 词标签，<mm:ss.cc> 与 YRC 毫秒标签 <起始,时长[,标志]> 都算）。 */
 fun isWordTimed(lrc: String): Boolean =
-Regex("<\\d{1,3}:\\d{1,2}").containsMatchIn(lrc)
+Regex("<\\d{1,3}:\\d{1,2}|<\\d+,-?\\d+").containsMatchIn(lrc)
 
 private fun sameName(a: String, b: String): Boolean {
 if (a.isBlank() || b.isBlank()) return false

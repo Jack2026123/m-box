@@ -21,7 +21,9 @@ private enum class LrcFormat { LRC, SRT, ASS }
 object MusicLrc {
 
     private val timeTag = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?]")
-    private val wordTag = Regex("<\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?>")
+    // 逐词标签两种格式：<mm:ss.cc>（wencore linesToLrc 转换后）与 YRC 毫秒标签 <起始毫秒,时长毫秒[,标志]>
+    // （如 QQ/网易逐字歌词的 <0,73,0>窗<73,73,0>外…；旧正则只认前者，YRC 标签会原样显示出来）。
+    private val wordTag = Regex("<(?:\\d{1,3}:\\d{1,2}(?:[.:]\\d{1,3})?|\\d+,-?\\d+(?:,-?\\d+)?)>")
     private val srtTime = Regex("(\\d{1,2}):(\\d{2}):(\\d{2})[,.](\\d{1,3})\\s*-->")
     private val breakTag = Regex("(?i)<br\\s*/?>")
     private val htmlTag = Regex("<[^>]{1,20}>")
@@ -169,6 +171,10 @@ object MusicLrc {
     }
 
     private fun wordTagTimeMs(tag: String): Long? {
+        // YRC 毫秒标签 <起始毫秒,时长毫秒[,标志]>：时间就是第一个数（绝对毫秒）。
+        if (tag.contains(",")) {
+            return Regex("<(\\d+),").find(tag)?.groupValues?.get(1)?.toLongOrNull()
+        }
         val m = Regex("<(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?>").find(tag) ?: return null
         val minute = m.groupValues[1].toLongOrNull() ?: return null
         val second = m.groupValues[2].toLongOrNull() ?: return null
