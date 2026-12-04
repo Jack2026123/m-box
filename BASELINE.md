@@ -7,9 +7,19 @@
 
 | 分支 | 版本 | versionCode | 提交 | 构建 run | 状态 |
 |------|------|------------|------|----------|------|
-| main | 2.03 | 387 | `2cb0ee7d` | 47300088285 | 已验收，2026-12-04 交付 |
+| main | 2.03 | 387 | `7c15428e` | 47315054202 | 已验收，2026-12-04 交付 |
 
 ## 已验收基线
+
+### v2.03（搜索提速：muse 方式 + 切 py 源秒开）
+
+- 提交：`7c15428e`（含 `d69efd3c` py 蜘蛛去全局锁、`9fb4dcb4` JS 蜘蛛去全局锁 + 直通线程池搜索；首推 9fb4dcb4 因 SearchLoader 返回类型编译失败，已修）
+- 构建：run 47315054202，SUCCEEDED
+- APK：`AVBox_v2.03_arm64-v8a.apk`，64,077,641 字节
+- SHA-256：`2c50c24a2be98981a585a17b8ddb6334be06842b87949702569c0a5aac274cfe`
+- 证书：key1（同上）
+- 内容：搜 sone-338 对标 muse 秒出。根因是 py/js 蜘蛛创建被全局锁串行（一个慢蜘蛛 init 堵住全部，32 个信号量全占着，18 秒空白）；muse 是锁外创建 + putIfAbsent 去重。改法：pyLoader/JsLoader 删全局 creationLock（锁外创建 + putIfAbsent 去重，慢蜘蛛不再堵其他站）；SearchLoader 新增 searchDirect（直通拿回解析后的 AbsXml，不走 Main 调度器 + EventBus 转发，null 通道只解析不投递），SearchViewModel.search() 改 async(Dispatchers.IO) 直接调 searchDirect、当场更新列表，results 更新全改 results.update 原子 CAS；翻页仍走老 EventBus 路径。缓存结论：py/js/jar 蜘蛛本来就按源缓存（ConcurrentHashMap，建一次复用，只在配置重载时清），web/hk/browser 源不缓存（便宜且可能有状态）；切 py 源慢不是没缓存，是缓存没填满——预热每轮只建 10 个、整批 15 秒就停，728 个源大半是冷的，切过去现建蜘蛛（Python 初始化 + 下载 .py + 导入）转圈，JAR 源没这一步所以秒开。改法：WarmQueue 改后台 10 worker 持续建完全部 py 源进缓存（不再 10 个/15 秒就停），切源命中缓存秒开；暂停跳过的预热取消标记，resume 时重试。搜索语义不变（仍搜全部勾选源，32 并发、单源 30 秒超时、token 校验都在）
+- 交付：2026-12-04
 
 ### v2.03（建源工坊调模型改流式显示）
 
