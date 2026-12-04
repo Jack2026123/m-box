@@ -1,12 +1,12 @@
 package com.github.tvbox.osc.ui.page
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Alignment
@@ -201,8 +201,9 @@ fun Modifier.bookRightPage(cameraDistance: Float): Modifier {
  * 立体感比影廊更强。
  * 1 列：折叠是一本书——一页一本，左页右页各一张海报，中间书脊，
  * 自动翻页靠轮播 4 秒一切（就是翻页），用户左右滑手动翻页；
- * 影廊是一排一张大海报（内容宽的一半、居中、轻微倾斜 ±14° 交替），
- * 像轮播中间那张主海报，但竖着排、自己滑着看，没有圆点和两边小海报。
+ * 影廊是一页一张大海报（内容宽的一半、居中、轻微倾斜 ±14° 按页交替），
+ * 像轮播中间那张主海报，左右自动翻（4 秒翻一张），也能手动左右滑着翻，
+ * 不要上下两排大海报竖着排。
  */
 @Composable
 fun PosterWallPage(
@@ -213,6 +214,8 @@ fun PosterWallPage(
     modifier: Modifier = Modifier,
     columns: Int = 3,
     fold: Boolean = false,
+    // 影廊 1 列单张海报的倾斜方向按页交替（-14°/+14°）。
+    pageIndex: Int = 0,
 ) {
     val cameraDistance = if (fold) foldCameraDistance() else wallCameraDistance()
     val tiltDeg = if (fold) FOLD_TILT_DEG else GALLERY_TILT_DEG
@@ -253,26 +256,26 @@ fun PosterWallPage(
                     if (spread.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             } else {
-                // 影廊 1 列：一排一张大海报，像轮播中间那张主海报——
-                // 大、突出、有主角感；但排法和轮播不一样：这里是上下两排
-                // 大海报竖着排，自己滑着看，没有圆点、没有两边的小海报。
-                // 宽度收一半居中，别做成满宽大海报，不然一张竖向占大半屏、
-                // 一屏只能看一张；上下两排倾斜方向相反（-14°/+14°），保留 3D 感。
-                val singleWidth = (maxWidth - 32.dp) * SINGLE_COLUMN_WIDTH_FRACTION
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    videos.take(2).forEachIndexed { row, video ->
-                        if (row > 0) Spacer(modifier = Modifier.height(6.dp))
+                // 影廊 1 列：一页一张大海报，像轮播中间那张主海报——
+                // 大、突出、有主角感；左右自动翻（4 秒翻一张，轮播的
+                // 自动切就是翻页），也能手动左右滑着翻，不要上下两排
+                // 大海报竖着排。宽度收一半居中，别做成满宽大海报；
+                // 倾斜方向按页交替（-14°/+14°），保留 3D 感。
+                val video = videos.firstOrNull()
+                if (video != null) {
+                    val singleWidth = (maxWidth - 32.dp) * SINGLE_COLUMN_WIDTH_FRACTION
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         VodCard(
                             video = video,
                             onClick = { onCardClick(video) },
                             onLongClick = { onCardLongClick(video) },
                             modifier = Modifier.width(singleWidth)
-                                .singleColumnPoster(singleColumnTilt(row), cameraDistance),
+                                .singleColumnPoster(singleColumnTilt(pageIndex), cameraDistance),
                             style = VodCardStyle.Stacked,
                             onPosterImage = onPosterImage?.let { handler ->
                                 { image: Image -> handler(video, image) }

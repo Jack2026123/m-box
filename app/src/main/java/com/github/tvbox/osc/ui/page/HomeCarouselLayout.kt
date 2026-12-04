@@ -107,6 +107,7 @@ fun HomeCarouselLayout(
     }
 
     // 海报墙模式一页 2 排共 2*列数 张，取两面墙（4*列数 个）凑满；轮播模式取 8 张封面流。
+    // 影廊 1 列一页一张大海报，取 4 张凑 4 页，左右自动翻。
     val wallColumns by HomeSettings.wallColumnsFlow.collectAsStateWithLifecycle()
     val carouselVideos = rec.videos.take(if (posterWall) 4 * wallColumns else 8)
     // 2.01：左右都让侧边栏（之前分类胶囊、分区标题都只认左边，侧边栏换到右边就压上去了）。
@@ -366,7 +367,8 @@ private fun CarouselWallHero(
 ) {
     // 海报墙轮播：一页一面墙（2 排共 2*列数 张），4 秒切一面墙，可左右滑。
     // 折叠模式：同一面墙按折叠海报墙排（横向三折叠、贴紧成组）。
-    val wallSize = 2 * columns.coerceIn(1, 4)
+    // 影廊 1 列：一页一张大海报（不要上下两排），左右自动翻。
+    val wallSize = if (!fold && columns == 1) 1 else 2 * columns.coerceIn(1, 4)
     val walls = remember(videos, wallSize) { videos.chunked(wallSize) }
     val pageCount = walls.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(pageCount = { pageCount })
@@ -424,6 +426,7 @@ private fun CarouselWallHero(
                 onPosterImage = onPosterImage,
                 columns = columns,
                 fold = fold,
+                pageIndex = page,
             )
         }
         // 圆点：居中，当前页是拉长的彩色胶囊。

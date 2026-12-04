@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -98,6 +101,7 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -366,6 +370,21 @@ private fun VideoGrid(
         12.dp
     }
     val gridState = rememberLazyGridState()
+    if (isGallery && gridColumns == 1) {
+        // 影廊 1 列：一次只显示一张大海报，左右自动翻（4 秒翻一张，
+        // 和轮播/书一样），也能手动左右滑着翻；不要上下滚动的竖向列表
+        // （一屏两三张大海报、上下滑着看）。折叠 1 列的书不动。
+        GallerySingleColumnPager(
+            videos = videos,
+            onCardClick = onCardClick,
+            onCardLongClick = onCardLongClick,
+            onLoadMore = onLoadMore,
+            enableLoadMore = enableLoadMore,
+            topPadding = topPadding,
+            cameraDistance = cameraDistance,
+        )
+        return@BoxWithConstraints
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(gridColumns),
         state = gridState,
@@ -456,5 +475,116 @@ private fun VideoGrid(
             onLoadMore()
         }
     }
+    }
+}
+
+/**
+ * 影廊 1 列列表页：一次只显示一张大海报，左右自动翻（4 秒翻一张，
+ * 和轮播/书一样），也能手动左右滑着翻；不要上下滚动的竖向列表。
+ * 标题和集数在海报下面，显示清楚。翻到快末尾时预加载下一页
+ * （和网格同一套阈值）；到最后一张时，有更多就加载更多、没有更多
+ * 就停在最后一张（搜索模式没有更多，自动回到第一张继续翻）。
+ */
+@Composable
+private fun GallerySingleColumnPager(
+    videos: List<Movie.Video>,
+    onCardClick: (Movie.Video) -> Unit,
+    onCardLongClick: (Movie.Video) -> Unit,
+    onLoadMore: () -> Unit,
+    enableLoadMore: Boolean,
+    topPadding: Dp,
+    cameraDistance: Float,
+) {
+    val count = videos.size
+    val pagerState = rememberPagerState(pageCount = { videos.size })
+    // 自动翻：4 秒翻一张（和轮播/书一样）；用户正在滑的时候不抢。
+    LaunchedEffect(pagerState, count) {
+        while (true) {
+            delay(4000)
+            if (count > 1 && !pagerState.isScrollInProgress) {
+                val next = pagerState.currentPage + 1
+                if (next < count) {
+                    pagerState.animateScrollToPage(next)
+                } else if (enableLoadMore) {
+                    // 到最后一张：有更多就加载（VM 的 loadMore 有
+                    // busy/hasMore 守卫，反复调是 no-op），等新数据
+                    // 到了再接着翻。
+                    onLoadMore()
+                } else {
+                    // 搜索模式没有更多：回到第一张继续翻。
+                    pagerState.animateScrollToPage(0)
+                }
+            }
+        }
+    }
+    // 翻到快末尾时预加载下一页（和网格同一套阈值）。
+    LaunchedEffect(pagerState, count) {
+        snapshotFlow { pagerState.currentPage }.collect { page ->
+            if (enableLoadMore && shouldPrefetchNextPage(page, videos.size, 1)) {
+                onLoadMore()
+            }
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = topPadding + 28.dp, bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) { page ->
+            val video = videos.getOrNull(page) ?: return@HorizontalPager
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                VodCard(
+                    video = video,
+                    onClick = { onCardClick(video) },
+                    onLongClick = { onCardLongClick(video) },
+                    style = VodCardStyle.Stacked,
+                    modifier = Modifier.fillMaxWidth(SINGLE_COLUMN_WIDTH_FRACTION)
+                        .singleColumnPoster(singleColumnTilt(page), cameraDistance),
+                )
+            }
+        }
+        // 页码指示：页数少时圆点（和轮播同款），页数多时显示“第 n / 共 m 张”。
+        if (count > 1) {
+            if (count <= 12) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(count) { i ->
+                        Box(
+                            modifier = Modifier
+                                .size(
+                                    width = if (i == pagerState.currentPage) 22.dp else 8.dp,
+                                    height = 8.dp,
+                                )
+                                .clip(CircleShape)
+                                .background(
+                                    if (i == pagerState.currentPage) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                                ),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "${pagerState.currentPage + 1} / $count",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+                )
+            }
+        }
     }
 }
