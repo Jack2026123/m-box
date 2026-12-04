@@ -586,7 +586,7 @@ fun HomePage(
                     )
                 }
                 // 折叠：与影廊同一套页面骨架，顶部与分类行都做折叠海报墙
-                // （横向折叠 + 纵向折，折数 = 列数，比影廊更立体）。
+                // （横向三折叠，折角 ±20°，折数 = 列数，比影廊更立体）。
                 HomeSettings.HomeLayout.Fold -> {
                     HomeCarouselLayout(
                         vm = vm,
@@ -793,7 +793,7 @@ internal fun PartitionSection(
 
             HomeViewModel.PartitionState.Ready -> {
                 // 海报墙行与轮播顶部共用同一套排布：透视倾斜、交错下沉；
-                // 折叠行：横向折叠更深、三张贴紧成一组。
+                // 折叠行：横向三折叠（折角 ±20°，轻轻折过去），三张贴紧成一组。
                 val cameraDistance = if (foldWall) foldCameraDistance() else wallCameraDistance()
                 val wallCols = wallColumns.coerceIn(1, 4)
                 val rowContent: LazyListScope.() -> Unit = {
@@ -836,10 +836,10 @@ internal fun PartitionSection(
                 if (posterWall || foldWall) {
                     // 海报墙行：去掉大黑框（深色底条），海报直接排在页面底色上，
                     // 只留透视倾斜和交错下沉；间距按透视收窄补偿（影廊缺口 6dp、
-                    // 折叠缺口 0 贴紧），不重叠，海报一个是一个，
+                    // 折叠缺口 4dp 一条细缝），不重叠，海报一个是一个，
                     // 前一张不盖后一张，标题和集数标签都不被盖住。
                     val tiltDeg = if (foldWall) FOLD_TILT_DEG else GALLERY_TILT_DEG
-                    val targetGap = if (foldWall) 0.dp else 6.dp
+                    val targetGap = if (foldWall) 4.dp else 6.dp
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(

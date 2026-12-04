@@ -31,19 +31,21 @@ import kotlin.math.cos
  *
  * 影廊：倾斜 ±30°、透视 4×密度、下沉 24px（奇数位），立体感
  * 比之前（±22°/5×/16px）更强，一眼就看得出斜着立起来了。
- * 折叠：比影廊更立体——倾斜 ±38°、透视 3.5×密度、再加纵向折
- * （上排 +16°、下排 -16°，两排在中间顶出一条横向折棱），不下沉，
- * 三张贴紧成一组。折数 = 列数：1 列一折、2 列二折、3 列三折、
+ * 折叠：比影廊更立体——倾斜 ±20°（折角放缓，像华为 Mate XT 那种
+ * 轻轻折过去的高级感，不大幅扭过去）、透视 3×密度、只留横向三折叠
+ * （中间朝前、两边向内折，三张贴紧成一组，中间留 4dp 细缝），
+ * 不下沉，不做纵向折。折数 = 列数：1 列一折、2 列二折、3 列三折、
  * 4 列四折（像华为 Mate XT 三折叠那样），列数切了折叠跟着变。
+ * 折叠比影廊更立体，靠的是“折”这个结构本身，不是靠把角度做大。
  */
 
 // 影廊立体感参数（加强后）。
 const val GALLERY_TILT_DEG = 30f
 const val GALLERY_SINK_PX = 24f
 
-// 折叠立体感参数（比影廊更深、更明显）。
-const val FOLD_TILT_DEG = 38f
-const val FOLD_X_DEG = 16f
+// 折叠立体感参数：折角 ±20°（放缓，优雅、耐看、看得清）；
+// 透视 3×密度（比影廊的 4×稍强，补折角放缓后的立体感）。
+const val FOLD_TILT_DEG = 20f
 
 // 对称折角：第 col 列（共 columns 列）的 rotationY；中间朝前、两边向内折，
 // 最外侧为 ±tiltDeg；1 列时只有一块面板，朝前（0°）。
@@ -70,12 +72,12 @@ fun tiltSpacing(cardWidth: Dp, tiltDeg: Float, targetGap: Dp): Dp {
     return (targetGap.value - inset).dp
 }
 
-// 透视距离：越小透视越强。影廊 4×密度，折叠 3.5×密度（更深）。
+// 透视距离：越小透视越强。影廊 4×密度，折叠 3×密度（稍强，补折角放缓后的立体感）。
 @Composable
 fun wallCameraDistance(): Float = 4f * LocalDensity.current.density
 
 @Composable
-fun foldCameraDistance(): Float = 3.5f * LocalDensity.current.density
+fun foldCameraDistance(): Float = 3f * LocalDensity.current.density
 
 // 影廊单张海报的墙面姿态：对称折角（col/columns）+ 交错下沉
 // （index 奇数位下沉 24px）+ 小圆角（8dp，别盖住海报画面）。
@@ -91,16 +93,14 @@ fun Modifier.wallPoster(col: Int, columns: Int, index: Int, cameraDistance: Floa
         .clip(RoundedCornerShape(8.dp))
 }
 
-// 折叠单张海报的墙面姿态（双排墙面用，row = 第几排）：横向折叠 +
-// 纵向折（上排 +16°、下排 -16°，两排在中间顶出一条横向折棱）；
-// 不下沉，三张贴紧成一组。
+// 折叠单张海报的墙面姿态（双排墙面用，row = 第几排）：只有横向三折叠
+// （中间朝前、两边向内折），不做纵向折（上下两排不再往反方向折，
+// 看着干净、不乱）；不下沉，三张贴紧成一组，中间留 4dp 细缝。
 fun Modifier.foldPoster(col: Int, columns: Int, row: Int, cameraDistance: Float): Modifier {
     val rotationY = foldAngle(col, columns, FOLD_TILT_DEG)
-    val rotationX = if (row % 2 == 0) FOLD_X_DEG else -FOLD_X_DEG
     return this
         .graphicsLayer {
             this.rotationY = rotationY
-            this.rotationX = rotationX
             this.cameraDistance = cameraDistance
         }
         .clip(RoundedCornerShape(8.dp))
@@ -117,17 +117,14 @@ fun Modifier.foldPosterRow(col: Int, columns: Int, cameraDistance: Float): Modif
         .clip(RoundedCornerShape(8.dp))
 }
 
-// 折叠单张海报的墙面姿态（列表页网格用）：横向折叠 + 纵向折按行交替
-// （偶数行 +16°、奇数行 -16°，整页像手风琴一样折下去）；不下沉。
+// 折叠单张海报的墙面姿态（列表页网格用）：只有横向三折叠，
+// 不做纵向折（各行不再交替往反方向折，整页看着干净、不乱）；不下沉。
 fun Modifier.foldGridPoster(index: Int, columns: Int, cameraDistance: Float): Modifier {
     val col = index % columns
-    val row = index / columns
     val rotationY = foldAngle(col, columns, FOLD_TILT_DEG)
-    val rotationX = if (row % 2 == 0) FOLD_X_DEG else -FOLD_X_DEG
     return this
         .graphicsLayer {
             this.rotationY = rotationY
-            this.rotationX = rotationX
             this.cameraDistance = cameraDistance
         }
         .clip(RoundedCornerShape(8.dp))
@@ -137,8 +134,8 @@ fun Modifier.foldGridPoster(index: Int, columns: Int, cameraDistance: Float): Mo
  * 轮播顶部的海报墙页：一页 2 排、每排 columns 张，海报下面都带影片信息
  * （VodCard Stacked：海报图 + 右上集数徽章 + 下方标题），与分类行一致。
  * 没有深色底框，直接排在页面底色上；海报之间不重叠。
- * 影廊：缺口 6dp，透视倾斜 + 交错下沉。折叠：缺口 0（贴紧成一组），
- * 横向三折叠 + 纵向折，立体感更强。
+ * 影廊：缺口 6dp，透视倾斜 + 交错下沉。折叠：缺口 4dp（一条细缝），
+ * 横向三折叠（折角 ±20°），立体感比影廊更强。
  */
 @Composable
 fun PosterWallPage(
@@ -152,7 +149,7 @@ fun PosterWallPage(
 ) {
     val cameraDistance = if (fold) foldCameraDistance() else wallCameraDistance()
     val tiltDeg = if (fold) FOLD_TILT_DEG else GALLERY_TILT_DEG
-    val targetGap = if (fold) 0.dp else 6.dp
+    val targetGap = if (fold) 4.dp else 6.dp
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val cols = columns.coerceIn(1, 4)
         val (cardWidth, spacing) = wallRowMetrics(maxWidth - 32.dp, cols, tiltDeg, targetGap)
@@ -186,7 +183,7 @@ fun PosterWallPage(
                     onCardClick = onCardClick,
                     onCardLongClick = onCardLongClick,
                     onPosterImage = onPosterImage,
-                    modifier = Modifier.padding(top = if (fold) 0.dp else 6.dp),
+                    modifier = Modifier.padding(top = if (fold) 4.dp else 6.dp),
                     fold = fold,
                 )
             }

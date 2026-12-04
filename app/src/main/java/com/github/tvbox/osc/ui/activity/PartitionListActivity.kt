@@ -350,7 +350,7 @@ private fun VideoGrid(
     )
     val cameraDistance = if (isFold) foldCameraDistance() else wallCameraDistance()
     val tiltDeg = if (isFold) FOLD_TILT_DEG else GALLERY_TILT_DEG
-    val targetGap = if (isFold) 0.dp else 6.dp
+    val targetGap = if (isFold) 4.dp else 6.dp
     val hSpacing = if (isWall) {
         wallRowMetrics(maxWidth - 32.dp, gridColumns, tiltDeg, targetGap).second
     } else {

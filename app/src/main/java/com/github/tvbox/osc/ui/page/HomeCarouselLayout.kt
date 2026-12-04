@@ -70,7 +70,7 @@ import kotlin.math.absoluteValue
  * 影廊模式（posterWall = true）共用同一套页面骨架：顶部与分类行
  * 都改成海报墙（透视倾斜、零重叠、海报下面带影片信息），其余不动。
  * 折叠模式（posterWall = true + foldWall = true）：同一套骨架，顶部与分类行
- * 都改成折叠海报墙（横向折叠 + 纵向折，折数 = 列数，三张贴紧成一组）。
+ * 都改成折叠海报墙（横向三折叠，折角 ±20°，折数 = 列数，三张贴紧成一组）。
  */
 @Composable
 fun HomeCarouselLayout(
@@ -84,7 +84,7 @@ fun HomeCarouselLayout(
     onBackdropSeed: (Int?) -> Unit = {},
     // 影廊模式：顶部与分类行都做海报墙；轮播模式保持原样。
     posterWall: Boolean = false,
-    // 折叠模式：顶部与分类行都做折叠海报墙（横向折叠 + 纵向折）；
+    // 折叠模式：顶部与分类行都做折叠海报墙（横向三折叠，折角 ±20°）；
     // 须与 posterWall = true 一起用。
     foldWall: Boolean = false,
 ) {
@@ -365,7 +365,7 @@ private fun CarouselWallHero(
     columns: Int = 3,
 ) {
     // 海报墙轮播：一页一面墙（2 排共 2*列数 张），4 秒切一面墙，可左右滑。
-    // 折叠模式：同一面墙按折叠海报墙排（三折叠 + 纵向折、贴紧成组）。
+    // 折叠模式：同一面墙按折叠海报墙排（横向三折叠、贴紧成组）。
     val wallSize = 2 * columns.coerceIn(1, 4)
     val walls = remember(videos, wallSize) { videos.chunked(wallSize) }
     val pageCount = walls.size.coerceAtLeast(1)
