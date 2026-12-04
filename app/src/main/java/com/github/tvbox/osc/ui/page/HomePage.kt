@@ -252,7 +252,7 @@ fun HomePage(
     val darkTheme = AppThemeState.isDark(isSystemInDarkTheme())
     val backdropContainer by animateColorAsState(
         targetValue = backdropSeed
-            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal || homeLayout == HomeSettings.HomeLayout.Carousel || homeLayout == HomeSettings.HomeLayout.Gallery }
+            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal || homeLayout == HomeSettings.HomeLayout.Carousel || homeLayout == HomeSettings.HomeLayout.Gallery || homeLayout == HomeSettings.HomeLayout.Fold }
             ?.let { Color(HomeBackdrop.surfaceOf(it, darkTheme)) }
             ?: MaterialTheme.colorScheme.surfaceContainer,
         animationSpec = tween(200),
@@ -585,6 +585,21 @@ fun HomePage(
                         posterWall = true,
                     )
                 }
+                // 折叠：与影廊同一套页面骨架，顶部与分类行都做折叠海报墙
+                // （横向折叠 + 纵向折，折数 = 列数，比影廊更立体）。
+                HomeSettings.HomeLayout.Fold -> {
+                    HomeCarouselLayout(
+                        vm = vm,
+                        topPadding = topPad,
+                        contentPadding = contentPadding,
+                        onCardClick = { video -> handleCardClick(vm, video, context) },
+                        onCardLongClick = { video -> vodMenu.show(video) },
+                        onShowCatsSheet = { showCatsSheet = true },
+                        onBackdropSeed = { argb -> backdropSeed = argb },
+                        posterWall = true,
+                        foldWall = true,
+                    )
+                }
             }
         }
         }
@@ -694,6 +709,10 @@ internal fun PartitionSection(
     modifier: Modifier = Modifier,
     // 海报墙：轮播布局的每分类行与轮播顶部共用同一套倾斜重叠排布。
     posterWall: Boolean = false,
+    // 折叠墙：与海报墙同一套骨架，横向折叠更深、三张贴紧成一组；须与 posterWall 一起用。
+    foldWall: Boolean = false,
+    // 海报墙列数（影廊/折叠）：每排几张海报；折叠的折数就是列数。
+    wallColumns: Int = 3,
 ) {
     Column(modifier = modifier.padding(vertical = 8.dp)) {
         Row(
@@ -773,8 +792,10 @@ internal fun PartitionSection(
             }
 
             HomeViewModel.PartitionState.Ready -> {
-                // 海报墙行与轮播顶部共用同一套排布：透视倾斜、交错重叠、深色底。
-                val cameraDistance = wallCameraDistance()
+                // 海报墙行与轮播顶部共用同一套排布：透视倾斜、交错下沉；
+                // 折叠行：横向折叠更深、三张贴紧成一组。
+                val cameraDistance = if (foldWall) foldCameraDistance() else wallCameraDistance()
+                val wallCols = wallColumns.coerceIn(1, 4)
                 val rowContent: LazyListScope.() -> Unit = {
                     itemsIndexed(videos) { index, video ->
                         // 3.07 百变控件：海报卡只套表面外观（kind=POSTER，id=内容 id，
@@ -792,7 +813,11 @@ internal fun PartitionSection(
                                 onClick = { onCardClick(video) },
                                 onLongClick = { onCardLongClick(video) },
                                 modifier = Modifier.width(cardWidth).let {
-                                    if (posterWall) it.wallPoster(index, cameraDistance) else it
+                                    when {
+                                        foldWall -> it.foldPosterRow(index % wallCols, wallCols, cameraDistance)
+                                        posterWall -> it.wallPoster(index % wallCols, wallCols, index, cameraDistance)
+                                        else -> it
+                                    }
                                 },
                                 posterSurfaceModifier = controlSurfaceModifier(posterId, ControlElementKind.POSTER),
                                 // 3.08：该海报由百变控件接管（原浮雕按双开关决定画不画，见 VodCard）。
@@ -808,13 +833,18 @@ internal fun PartitionSection(
                         LaunchedEffect(videos.size) { onLoadMore() }
                     }
                 }
-                if (posterWall) {
+                if (posterWall || foldWall) {
                     // 海报墙行：去掉大黑框（深色底条），海报直接排在页面底色上，
-                    // 只留透视倾斜和交错下沉；间距 0，不重叠，海报一个是一个，
+                    // 只留透视倾斜和交错下沉；间距按透视收窄补偿（影廊缺口 6dp、
+                    // 折叠缺口 0 贴紧），不重叠，海报一个是一个，
                     // 前一张不盖后一张，标题和集数标签都不被盖住。
+                    val tiltDeg = if (foldWall) FOLD_TILT_DEG else GALLERY_TILT_DEG
+                    val targetGap = if (foldWall) 0.dp else 6.dp
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(
+                            tiltSpacing(cardWidth, tiltDeg, targetGap),
+                        ),
                         content = rowContent,
                     )
                 } else {
@@ -835,9 +865,16 @@ internal fun HomeCategoryChips(
     onOpenSort: (MovieSort.SortData) -> Unit,
     modifier: Modifier = Modifier,
     onExpandClick: () -> Unit = {},
+    // 海报墙模式：轮播墙下面到“全部分类”的空收紧（24dp → 8dp）。
+    tightTop: Boolean = false,
 ) {
     if (sorts.isEmpty()) return
-    Column(modifier = modifier.padding(top = 24.dp, bottom = 12.dp)) {
+    // 海报墙列数选择：只在影廊/折叠模式下显示（其他模式没有海报墙）。
+    val homeLayout by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
+    val wallColumns by HomeSettings.wallColumnsFlow.collectAsStateWithLifecycle()
+    val isWallMode = homeLayout == HomeSettings.HomeLayout.Gallery ||
+        homeLayout == HomeSettings.HomeLayout.Fold
+    Column(modifier = modifier.padding(top = if (tightTop) 8.dp else 24.dp, bottom = 12.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -850,6 +887,23 @@ internal fun HomeCategoryChips(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
+            // 海报列数：1/2/3/4 列可选；折叠的折数就是列数（1 列一折、2 列二折、
+            // 3 列三折、4 列四折），切了列数，影廊/折叠的海报墙跟着变。
+            if (isWallMode) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    (1..4).forEach { n ->
+                        WallColumnsCapsule(
+                            n = n,
+                            selected = n == wallColumns,
+                            onClick = { HomeSettings.setWallColumns(n) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+            }
             // 1.15：点展开弹出分类弹层（搜索 + 列数切换，见 HomeCategorySheet）。
             Row(
                 modifier = Modifier.clickable { onExpandClick() },
@@ -881,6 +935,29 @@ internal fun HomeCategoryChips(
                 )
             }
         }
+    }
+}
+
+// 海报列数小胶囊（“全部分类”行、“展开”旁边）：点一下切列数，当前列数高亮。
+@Composable
+private fun WallColumnsCapsule(n: Int, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceContainerHighest,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "${n}列",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 

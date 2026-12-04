@@ -313,6 +313,7 @@
     <string name="search_layout_simple">简约</string>
     <string name="search_layout_carousel">轮播</string>
     <string name="search_layout_gallery">影廊</string>
+    <string name="search_layout_fold">折叠</string>
     <string name="search_result_layout_horizontal">横向展示</string>
     <string name="search_result_layout_vertical">竖向展示</string>
     <string name="search_exact">精准搜索</string>

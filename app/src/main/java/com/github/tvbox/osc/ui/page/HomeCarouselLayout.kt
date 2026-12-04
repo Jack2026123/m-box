@@ -54,6 +54,7 @@ import com.github.tvbox.osc.ui.components.PosterSize
 import com.github.tvbox.osc.ui.components.VodPoster
 import com.github.tvbox.osc.ui.theme.ControlThemeStore
 import com.github.tvbox.osc.ui.theme.EffectsState
+import com.github.tvbox.osc.util.HomeSettings
 import com.github.tvbox.osc.util.LOG
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -68,6 +69,8 @@ import kotlin.math.absoluteValue
  * 点「全部」进该分类的完整列表。
  * 影廊模式（posterWall = true）共用同一套页面骨架：顶部与分类行
  * 都改成海报墙（透视倾斜、零重叠、海报下面带影片信息），其余不动。
+ * 折叠模式（posterWall = true + foldWall = true）：同一套骨架，顶部与分类行
+ * 都改成折叠海报墙（横向折叠 + 纵向折，折数 = 列数，三张贴紧成一组）。
  */
 @Composable
 fun HomeCarouselLayout(
@@ -81,6 +84,9 @@ fun HomeCarouselLayout(
     onBackdropSeed: (Int?) -> Unit = {},
     // 影廊模式：顶部与分类行都做海报墙；轮播模式保持原样。
     posterWall: Boolean = false,
+    // 折叠模式：顶部与分类行都做折叠海报墙（横向折叠 + 纵向折）；
+    // 须与 posterWall = true 一起用。
+    foldWall: Boolean = false,
 ) {
     val context = LocalContext.current
     val rec by vm.rec.collectAsStateWithLifecycle()
@@ -100,8 +106,9 @@ fun HomeCarouselLayout(
         orderedIds.mapNotNull { byId[it] }
     }
 
-    // 海报墙模式一页 2 排共 6 张，取 12 个凑满两面墙；轮播模式取 8 张封面流。
-    val carouselVideos = rec.videos.take(if (posterWall) 12 else 8)
+    // 海报墙模式一页 2 排共 2*列数 张，取两面墙（4*列数 个）凑满；轮播模式取 8 张封面流。
+    val wallColumns by HomeSettings.wallColumnsFlow.collectAsStateWithLifecycle()
+    val carouselVideos = rec.videos.take(if (posterWall) 4 * wallColumns else 8)
     // 2.01：左右都让侧边栏（之前分类胶囊、分区标题都只认左边，侧边栏换到右边就压上去了）。
     val navStart = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
     val navEnd = contentPadding.calculateEndPadding(LocalLayoutDirection.current)
@@ -122,6 +129,8 @@ fun HomeCarouselLayout(
                             videos = carouselVideos,
                             onCardClick = onCardClick,
                             onBackdropSeed = onBackdropSeed,
+                            fold = foldWall,
+                            columns = wallColumns,
                         )
                     } else {
                         CarouselHero(
@@ -139,6 +148,8 @@ fun HomeCarouselLayout(
                     onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort) },
                     modifier = Modifier.padding(start = navStart, end = navEnd),
                     onExpandClick = onShowCatsSheet,
+                    // 海报墙模式：轮播墙下面到“全部分类”的空收紧（24dp → 8dp）。
+                    tightTop = posterWall,
                 )
             }
             item(key = "carousel_header") {
@@ -183,8 +194,11 @@ fun HomeCarouselLayout(
                     onOpenAll = { PartitionListActivity.startForPartition(context, p.sort) },
                     onRetry = { vm.retryPartition(p) },
                     modifier = Modifier.padding(start = navStart, end = navEnd),
-                    // 影廊模式：每分类行与轮播顶部共用同一套海报墙排布。
+                    // 影廊模式：每分类行与轮播顶部共用同一套海报墙排布；
+                    // 折叠模式：每分类行与轮播顶部共用同一套折叠海报墙排布。
                     posterWall = posterWall,
+                    foldWall = foldWall,
+                    wallColumns = wallColumns,
                 )
             }
             item(key = "carousel_bottom") {
@@ -347,9 +361,13 @@ private fun CarouselWallHero(
     videos: List<Movie.Video>,
     onCardClick: (Movie.Video) -> Unit,
     onBackdropSeed: (Int?) -> Unit,
+    fold: Boolean = false,
+    columns: Int = 3,
 ) {
-    // 海报墙轮播：一页一面墙（2 排共 6 张），4 秒切一面墙，可左右滑。
-    val walls = remember(videos) { videos.chunked(6) }
+    // 海报墙轮播：一页一面墙（2 排共 2*列数 张），4 秒切一面墙，可左右滑。
+    // 折叠模式：同一面墙按折叠海报墙排（三折叠 + 纵向折、贴紧成组）。
+    val wallSize = 2 * columns.coerceIn(1, 4)
+    val walls = remember(videos, wallSize) { videos.chunked(wallSize) }
     val pageCount = walls.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(pageCount = { pageCount })
     val scope = rememberCoroutineScope()
@@ -404,6 +422,8 @@ private fun CarouselWallHero(
                 videos = walls.getOrNull(page).orEmpty(),
                 onCardClick = onCardClick,
                 onPosterImage = onPosterImage,
+                columns = columns,
+                fold = fold,
             )
         }
         // 圆点：居中，当前页是拉长的彩色胶囊。

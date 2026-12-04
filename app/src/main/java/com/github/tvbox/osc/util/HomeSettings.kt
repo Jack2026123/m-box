@@ -16,6 +16,8 @@ internal const val VALUE_LAYOUT_CAROUSEL = "carousel"
 
 internal const val VALUE_LAYOUT_GALLERY = "gallery"
 
+internal const val VALUE_LAYOUT_FOLD = "fold"
+
 
 internal fun resolveHomeLayoutVertical(stored: String?, smallestWidthDp: Int): Boolean = when (stored) {
     VALUE_LAYOUT_HORIZONTAL -> false
@@ -25,15 +27,15 @@ internal fun resolveHomeLayoutVertical(stored: String?, smallestWidthDp: Int): B
 
 object HomeSettings {
 
-    enum class HomeLayout { Horizontal, Vertical, Simple, Carousel, Gallery }
+    enum class HomeLayout { Horizontal, Vertical, Simple, Carousel, Gallery, Fold }
 
     /** 网格类布局（普通/简约）：分区按需加载、只刷新当前分区，与沉浸区分。 */
     fun isGridLayout(layout: HomeLayout): Boolean = layout != HomeLayout.Horizontal
 
-    /** 1.92：需要加载全部分区的布局（沉浸/轮播/影廊）：首页要显示所有分类。 */
+    /** 1.92：需要加载全部分区的布局（沉浸/轮播/影廊/折叠）：首页要显示所有分类。 */
     fun loadsAllPartitions(layout: HomeLayout): Boolean =
         layout == HomeLayout.Horizontal || layout == HomeLayout.Carousel ||
-            layout == HomeLayout.Gallery
+            layout == HomeLayout.Gallery || layout == HomeLayout.Fold
 
     // 3.14：首页界面选择整套已删（HomeInterface / home_interface / setInterface
     // 连同立体 Toast 一起拿掉）。界面就是主题：首页一律经典 Grid；立体三维主题
@@ -54,6 +56,7 @@ object HomeSettings {
         VALUE_LAYOUT_SIMPLE -> HomeLayout.Simple
         VALUE_LAYOUT_CAROUSEL -> HomeLayout.Carousel
         VALUE_LAYOUT_GALLERY -> HomeLayout.Gallery
+        VALUE_LAYOUT_FOLD -> HomeLayout.Fold
         else -> defaultLayout
     }
 
@@ -66,9 +69,26 @@ object HomeSettings {
                 HomeLayout.Simple -> VALUE_LAYOUT_SIMPLE
                 HomeLayout.Carousel -> VALUE_LAYOUT_CAROUSEL
                 HomeLayout.Gallery -> VALUE_LAYOUT_GALLERY
+                HomeLayout.Fold -> VALUE_LAYOUT_FOLD
             },
         )
         mutableLayout.value = layout
+    }
+
+    // 海报墙列数（影廊/折叠）：1/2/3/4 列；默认 3 列；换页、重启后还在。
+    // 折叠的折数就是列数：1 列一折、2 列二折、3 列三折、4 列四折。
+    private const val KEY_WALL_COLUMNS = "wall_columns"
+
+    private val mutableWallColumns = MutableStateFlow(wallColumns())
+
+    val wallColumnsFlow: StateFlow<Int> = mutableWallColumns
+
+    fun wallColumns(): Int = KV.get(KEY_WALL_COLUMNS, "3").toIntOrNull()?.coerceIn(1, 4) ?: 3
+
+    fun setWallColumns(columns: Int) {
+        val n = columns.coerceIn(1, 4)
+        KV.put(KEY_WALL_COLUMNS, n.toString())
+        mutableWallColumns.value = n
     }
 
     /** 切回默认主题时复位：回到设备默认值（平板竖排、手机沉浸横排），与 current() 无 KV 时的兜底同值。 */

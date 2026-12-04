@@ -73,9 +73,17 @@ import com.github.tvbox.osc.ui.components.glassTopBarSurface
 import com.github.tvbox.osc.ui.components.rememberVodCardMenuState
 import com.github.tvbox.osc.ui.WindowSize
 import com.github.tvbox.osc.ui.page.PartitionListVM
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.ui.page.FOLD_TILT_DEG
+import com.github.tvbox.osc.ui.page.GALLERY_TILT_DEG
 import com.github.tvbox.osc.ui.page.dispatchVodCardClick
+import com.github.tvbox.osc.ui.page.foldCameraDistance
+import com.github.tvbox.osc.ui.page.foldGridPoster
 import com.github.tvbox.osc.ui.page.openVodCardOrDetail
 import com.github.tvbox.osc.ui.page.shouldPrefetchNextPage
+import com.github.tvbox.osc.ui.page.wallCameraDistance
+import com.github.tvbox.osc.ui.page.wallPoster
+import com.github.tvbox.osc.ui.page.wallRowMetrics
 import com.github.tvbox.osc.ui.theme.AVBoxTheme
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -272,7 +280,7 @@ private fun PartitionListScreen(mode: String, title: String, sortJson: String?, 
             // 影廊与轮播同款（新弹层）。
             val layout = HomeSettings.current()
             if (layout == HomeSettings.HomeLayout.Vertical || layout == HomeSettings.HomeLayout.Carousel ||
-                layout == HomeSettings.HomeLayout.Gallery) {
+                layout == HomeSettings.HomeLayout.Gallery || layout == HomeSettings.HomeLayout.Fold) {
                 FilterSheet(
                     sort = sort,
                     onDismiss = { filterOpen = false },
@@ -329,25 +337,45 @@ private fun VideoGrid(
     topPadding: Dp = 0.dp,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    val gridColumns = WindowSize.gridColumns(
+    // 影廊/折叠模式：列表页也做海报墙（列数跟首页海报墙走 1/2/3/4，
+    // 折叠的折数就是列数；其他模式还是原来的普通网格）。
+    val layout = HomeSettings.current()
+    val isGallery = layout == HomeSettings.HomeLayout.Gallery
+    val isFold = layout == HomeSettings.HomeLayout.Fold
+    val isWall = isGallery || isFold
+    val wallColumns by HomeSettings.wallColumnsFlow.collectAsStateWithLifecycle()
+    val gridColumns = if (isWall) wallColumns else WindowSize.gridColumns(
         availableWidthDp = (maxWidth - 32.dp).value.toInt(),
         minColumns = 3,
     )
+    val cameraDistance = if (isFold) foldCameraDistance() else wallCameraDistance()
+    val tiltDeg = if (isFold) FOLD_TILT_DEG else GALLERY_TILT_DEG
+    val targetGap = if (isFold) 0.dp else 6.dp
+    val hSpacing = if (isWall) {
+        wallRowMetrics(maxWidth - 32.dp, gridColumns, tiltDeg, targetGap).second
+    } else {
+        12.dp
+    }
     val gridState = rememberLazyGridState()
     LazyVerticalGrid(
         columns = GridCells.Fixed(gridColumns),
         state = gridState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 28.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(hSpacing),
+        verticalArrangement = Arrangement.spacedBy(if (isWall) 12.dp else 16.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { _, video ->
+        itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { index, video ->
             VodCard(
                 video = video,
                 onClick = { onCardClick(video) },
                 onLongClick = { onCardLongClick(video) },
                 style = VodCardStyle.Stacked,
+                modifier = when {
+                    isFold -> Modifier.foldGridPoster(index, gridColumns, cameraDistance)
+                    isGallery -> Modifier.wallPoster(index % gridColumns, gridColumns, index, cameraDistance)
+                    else -> Modifier
+                },
             )
         }
         if (enableLoadMore) {

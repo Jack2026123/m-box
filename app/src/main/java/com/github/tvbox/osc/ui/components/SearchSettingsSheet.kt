@@ -119,7 +119,7 @@ fun SearchSettingsSheet(onDismiss: () -> Unit, onSelectionChanged: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
             )
-            // 1.92：五种布局，一行五个胶囊（只做轮播，分区、榜单已拿掉；影廊是海报墙布局）。
+            // 1.92：六种布局，一行六个胶囊（只做轮播，分区、榜单已拿掉；影廊是海报墙布局，折叠是折叠海报墙布局）。
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -154,6 +154,12 @@ fun SearchSettingsSheet(onDismiss: () -> Unit, onSelectionChanged: () -> Unit) {
                     text = stringResource(R.string.search_layout_gallery),
                     checked = homeLayout == HomeSettings.HomeLayout.Gallery,
                     onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Gallery) },
+                    modifier = Modifier.weight(1f),
+                )
+                SearchToggleCapsule(
+                    text = stringResource(R.string.search_layout_fold),
+                    checked = homeLayout == HomeSettings.HomeLayout.Fold,
+                    onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Fold) },
                     modifier = Modifier.weight(1f),
                 )
             }

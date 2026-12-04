@@ -242,7 +242,7 @@ object ThemePackStore {
         }
     }
 
-    /** 首页布局 "horizontal"|"vertical"|"simple"|"carousel" → HomeLayout；缺失/空串/未知值返回 null（应用时不动）。 */
+    /** 首页布局 "horizontal"|"vertical"|"simple"|"carousel"|"gallery"|"fold" → HomeLayout；缺失/空串/未知值返回 null（应用时不动）。 */
     private fun parseHomeLayout(raw: String): HomeSettings.HomeLayout? {
         return when (raw.trim().lowercase()) {
             "horizontal" -> HomeSettings.HomeLayout.Horizontal
@@ -250,6 +250,7 @@ object ThemePackStore {
             "simple" -> HomeSettings.HomeLayout.Simple
             "carousel" -> HomeSettings.HomeLayout.Carousel
             "gallery" -> HomeSettings.HomeLayout.Gallery
+            "fold" -> HomeSettings.HomeLayout.Fold
             else -> null
         }
     }
