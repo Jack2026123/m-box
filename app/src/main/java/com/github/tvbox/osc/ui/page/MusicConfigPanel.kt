@@ -55,13 +55,11 @@ import com.github.tvbox.osc.music.MusicSourceKind
 import com.github.tvbox.osc.music.MusicSource
 import com.github.tvbox.osc.music.MusicStore
 import com.github.tvbox.osc.music.MusicSubscriptions
-import com.github.tvbox.osc.music.WencoreMusicBridge
 import com.github.tvbox.osc.player.ui.findActivityOrNull
 import com.github.tvbox.osc.ui.components.SettingsCard
 import com.github.tvbox.osc.ui.components.SettingsCardPosition
 import com.github.tvbox.osc.ui.components.SettingsRow
 import com.github.tvbox.osc.ui.components.SettingsSwitch
-import com.github.tvbox.osc.ui.components.SettingsSwitchRow
 import com.github.tvbox.osc.util.LOG
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -94,17 +92,9 @@ fun MusicConfigPanel() {
 
     var addOpen by remember { mutableStateOf(false) }
     var confirmClearOpen by remember { mutableStateOf(false) }
-    var subOpen by remember { mutableStateOf(false) }
-    var qualityPrefOpen by remember { mutableStateOf(false) }
-    var qualityPref by remember { mutableStateOf(WencoreMusicBridge.preferredQuality) }
-    // MusicFree 插件数量提到顶层：订阅入口要用，原来它定义在 item lambda 内部
-    val mfCount = sources.count { it.kind == MusicSourceKind.MUSIC_FREE }
-    var busy by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     // 源 id -> 自检结果文字
     var healthMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    // MusicFree 引擎开关（提到顶层：Composable 的 collectAsState 不能放在 item lambda 里）
-    val mfEnabled by MusicStore.musicFreeEnabled.collectAsState()
     // 本地文件选择器：就地注册，任意宿主 Activity 都能打开（原来要求 ConfigManageActivity，
     // 从 🎵 音乐页进音源管理时打不开）。
     val launchMusicFiles = rememberMusicImportManyLauncher()
@@ -219,42 +209,6 @@ fun MusicConfigPanel() {
                         onClick = { checkAll() },
                     )
                 }
-                // MusicFree 引擎开关：默认关，开了才加载插件
-                SettingsSwitchRow(
-                    title = "MusicFree 插件引擎",
-                    checked = mfEnabled,
-                    onCheckedChange = { next ->
-                        MusicStore.setMusicFreeEnabled(next)
-                        toast(if (next) "MusicFree 已启用" else "MusicFree 已关闭")
-                    },
-                    subtitle = if (mfEnabled) {
-                        "已启用 · $mfCount 个插件"
-                    } else {
-                        "默认关闭。开启后才能加载 MusicFree 插件（洛雪不受影响）"
-                    },
-                )
-                SettingsRow(
-                    title = "首选音质",
-                    subtitle = "播放时优先取这档，没有就按等级就近往下退",
-                    enabled = !busy,
-                    valueText = if (qualityPref.isBlank()) {
-                        "未设置"
-                    } else {
-                        WencoreMusicBridge.qualityDisplayName(qualityPref)
-                    },
-                    onClick = { qualityPrefOpen = true },
-                )
-                SettingsRow(
-                    title = "MusicFree 插件市场",
-                    subtitle = if (mfCount > 0) {
-                        "已装 $mfCount 个插件 · 点这里浏览订阅源"
-                    } else {
-                        "从订阅源批量安装插件（网易/酷狗/酷我/QQ/哔哩哔哩等）"
-                    },
-                    enabled = !busy,
-                    valueText = "浏览",
-                    onClick = { subOpen = true },
-                )
                 if (sources.isNotEmpty()) {
                     SettingsRow(
                         title = "清空全部音源",
@@ -351,10 +305,8 @@ fun MusicConfigPanel() {
                 report(importWithLxRetry(splitScripts(text), kind))
             },
             onFetchUrl = { raw, kind ->
-                busy = true
                 scope.launch {
                     val result = runCatching { withContext(Dispatchers.IO) { fetchScripts(raw) } }
-                    busy = false
                     result.fold(
                         onSuccess = { items -> report(importWithLxRetry(items, kind)) },
                         onFailure = { th ->
@@ -367,12 +319,6 @@ fun MusicConfigPanel() {
         )
     }
 
-    if (subOpen) {
-        // 新版源管理页：导入后留在页内（列表实时更新），点返回退出
-        MusicSourceManagePage(
-            onDismiss = { subOpen = false },
-        )
-    }
     if (confirmClearOpen) {
         AlertDialog(
             onDismissRequest = { confirmClearOpen = false },
@@ -391,18 +337,6 @@ fun MusicConfigPanel() {
         )
     }
 
-    if (qualityPrefOpen) {
-        MusicQualityPrefDialog(
-            current = qualityPref,
-            onDismiss = { qualityPrefOpen = false },
-            onSelect = { value ->
-                qualityPref = value
-                WencoreMusicBridge.preferredQuality = value
-                qualityPrefOpen = false
-                toast(if (value.isBlank()) "已清除首选音质" else "首选音质：" + WencoreMusicBridge.qualityDisplayName(value))
-            },
-        )
-    }
 }
 
 // wencore 接线：粘贴 MusicFree 插件代码的对话框（走 MusicFreeImport 校验后入库）。
@@ -431,48 +365,6 @@ private fun MusicFreePasteDialog(
                 enabled = text.isNotBlank(),
             ) { Text("导入") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}
-
-// wencore 接线：全局首选音质选择（中文档名档位，pickQuality 经 MusicQualityPref 按等级解析）。
-@Composable
-private fun MusicQualityPrefDialog(
-    current: String,
-    onDismiss: () -> Unit,
-    onSelect: (String) -> Unit,
-) {
-    val options = listOf(
-        "" to "未设置",
-        "标准" to "标准",
-        "高品质" to "高品质",
-        "无损" to "无损",
-        "母带" to "母带",
-    )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("首选音质") },
-        text = {
-            Column {
-                for ((value, label) in options) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(value) }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (current == value) "✓ $label" else "　$label",
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
         },

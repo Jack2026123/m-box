@@ -51,7 +51,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,11 +68,7 @@ import com.github.tvbox.osc.R
 import com.github.tvbox.osc.player.ui.findActivityOrNull
 import com.github.tvbox.osc.reading.ReadingStore
 import com.github.tvbox.osc.util.LOG
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.github.tvbox.osc.api.ApiConfig
-import com.github.tvbox.osc.music.MusicStore
 import com.github.tvbox.osc.ui.activity.ConfigManageActivity
 import com.github.tvbox.osc.ui.components.AVBoxAlertDialog
 import com.github.tvbox.osc.ui.components.AVBoxBottomSheet
@@ -122,10 +117,6 @@ private fun badgeText(name: String, url: String, emptyText: String): String = wh
 @Composable
 fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // 本地音源文件选择器：就地注册，任意宿主 Activity 都能打开
-    // （原来要求 ConfigManageActivity，从 🎵 音乐页进音源管理时打不开）。
-    val launchMusicFiles = rememberMusicImportManyLauncher()
     // 本地配置文件选择器：同理就地注册；结果处理沿用 io 层的 handleLocalConfigResult。
     val localConfigLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -189,26 +180,6 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
         launchLocalConfigPicker(onPicked)
     }
 
-    // 音乐导入结果汇报：逐字复用 MusicConfigPanel.report 的口径
-    // （新增 / 补全 / 已存在 / 失败），只把面板内局部 toast 改成直接 Toast。
-    fun reportMusicImport(results: List<MusicStore.ImportResult>) {
-        if (results.isEmpty()) return
-        val added = results.count { it is MusicStore.ImportResult.Added }
-        val updated = results.count { it is MusicStore.ImportResult.Updated }
-        val dup = results.count { it is MusicStore.ImportResult.Duplicated }
-        val bad = results.filterIsInstance<MusicStore.ImportResult.Invalid>()
-        val parts = ArrayList<String>(3)
-        if (added > 0) parts.add("新增 $added")
-        if (updated > 0) parts.add("补全 $updated")
-        if (dup > 0) parts.add("已存在 $dup")
-        if (bad.isNotEmpty()) parts.add("失败 ${bad.size}")
-        Toast.makeText(
-            context,
-            if (parts.isEmpty()) "没有可导入的内容" else parts.joinToString("，"),
-            Toast.LENGTH_SHORT,
-        ).show()
-        bad.firstOrNull()?.let { LOG.i("music-import-reject: " + it.reason) }
-    }
     val vm: ConfigManageViewModel = viewModel(
         factory = viewModelFactory {
             initializer { ConfigManageViewModel { TmdbApi.DefaultTmdbClient() } }
@@ -217,13 +188,13 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf(ConfigMode.Vod) }
     val hiddenModes by SubscribeVisibility.hiddenModes.collectAsState()
     // 1.86：阅读不在配置管理里了（只在底部 📖），Reading 从可见页里去掉；
-    // 存过的 mode 如果是 Reading，displayMode 会回落到第一个可见页。
-    val visibleModes = ConfigMode.entries.filterNot { it in hiddenModes || it == ConfigMode.Reading }
+    // 音乐也不在配置管理里了（只在底部 🎵 → 源管理），Music 从可见页里去掉；
+    // 存过的 mode 如果是 Reading/Music，displayMode 会回落到第一个可见页。
+    val visibleModes = ConfigMode.entries.filterNot { it in hiddenModes || it == ConfigMode.Reading || it == ConfigMode.Music }
     val displayMode = if (mode in visibleModes) mode else visibleModes.firstOrNull() ?: ConfigMode.Vod
     var addDialogOpen by remember { mutableStateOf(false) }
     var readingAddOpen by remember { mutableStateOf(false) }
     var miniAppAddOpen by remember { mutableStateOf(false) }
-    var musicAddOpen by remember { mutableStateOf(false) }
     var repoSheetOpen by remember { mutableStateOf(false) }
     var visibilitySheetOpen by remember { mutableStateOf(false) }
     val vodItems by vm.vodItems.collectAsState()
@@ -250,7 +221,6 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     val isVod = displayMode == ConfigMode.Vod
     val isMiniApp = displayMode == ConfigMode.MiniApp
     val isReading = displayMode == ConfigMode.Reading
-    val isMusic = displayMode == ConfigMode.Music
     val currentItems = if (isVod) vodItems else liveItems
 
     // Global 动画速度 effect: shared transition springs for this screen.
@@ -412,15 +382,12 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                                     stringResource(R.string.reading_add_subscribe)
                                 } else if (isVod) {
                                     stringResource(R.string.config_add_subscribe)
-                                } else if (isMusic) {
-                                    stringResource(R.string.music_add_subscribe)
                                 } else {
                                     stringResource(R.string.config_add_live_source)
                                 },
                                 onClick = {
                                     when {
                                         isReading -> readingAddOpen = true
-                                        isMusic -> musicAddOpen = true
                                         else -> addDialogOpen = true
                                     }
                                 },
@@ -451,11 +418,6 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                         label = stringResource(R.string.miniapp_tab),
                         value = ConfigMode.MiniApp,
                         iconPainter = painterResource(R.drawable.ic_config_miniapp),
-                        hugContent = true,
-                    ),
-                    SegmentOption(
-                        label = stringResource(R.string.music_tab),
-                        value = ConfigMode.Music,
                         hugContent = true,
                     ),
                 ).filter { it.value in visibleModes },
@@ -497,8 +459,6 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                         importDialogOpen = miniAppAddOpen,
                         onImportDialogChange = { miniAppAddOpen = it },
                     )
-                } else if (m == ConfigMode.Music) {
-                    MusicConfigPanel()
                 } else if (mItems.isEmpty()) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         if (!mIsVod) {
@@ -612,9 +572,7 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     }
 
     val editing = editTarget
-    // 音乐 tab 不走点播 / 直播订阅弹窗：导入入口是下面的 MusicImportDialog，
-    // 绝不能再把音乐源写进 LIVE_SUBSCRIBE_LIST。
-    if ((addDialogOpen || editing != null) && !isMusic) {
+    if (addDialogOpen || editing != null) {
         AddSubscribeDialog(
             title = if (editing != null) {
                 if (isVod) stringResource(R.string.config_edit_subscribe) else stringResource(R.string.config_edit_live_source)
@@ -629,9 +587,7 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                 vm.editTarget.value = null
             },
             onSave = { name, url ->
-                if (!isMusic) {
-                    if (editing != null) vm.commitEdit(isVod, editing, name, url) else vm.commitAdd(isVod, name, url)
-                }
+                if (editing != null) vm.commitEdit(isVod, editing, name, url) else vm.commitAdd(isVod, name, url)
                 addDialogOpen = false
             },
             onPickFile = { onPicked ->
@@ -644,59 +600,6 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
         ReadingAddDialog(
             onDismiss = { readingAddOpen = false },
             onAdded = { },
-        )
-    }
-
-    // 音乐 tab 顶栏 + 号：直接打开音乐导入入口。MusicImportDialog 是同包
-    // internal（MusicConfigPanel.kt），标题由调用处传「添加音乐源」；
-    // 接线逐字复用 MusicConfigPanel 内 addOpen 那段（批量选文件切脚本 +
-    // 粘贴切脚本，均走 importWithLxRetry，不碰直播订阅）。
-    if (musicAddOpen) {
-        MusicImportDialog(
-            title = "添加音乐源",
-            onDismiss = { musicAddOpen = false },
-            onPickFiles = { kind ->
-                // 批量选：19 个脚本一次框完，不用点 19 次
-                launchMusicFiles { items ->
-                    val all = ArrayList<Pair<String, String>>()
-                    for ((name, text) in items) {
-                        // 单个文件里也可能拼了好几个脚本，切开一起导
-                        val chunks = splitScripts(text)
-                        if (chunks.isEmpty()) {
-                            all.add(name to text)
-                        } else if (chunks.size == 1) {
-                            all.add(name to chunks[0].second)
-                        } else {
-                            chunks.forEachIndexed { i, (n, c) ->
-                                all.add((name + "#" + (i + 1)).ifBlank { n } to c)
-                            }
-                        }
-                    }
-                    reportMusicImport(importWithLxRetry(all, kind))
-                }
-            },
-            onPaste = { text, kind ->
-                musicAddOpen = false
-                reportMusicImport(importWithLxRetry(splitScripts(text), kind))
-            },
-            // 链接导入与音乐源页同一条路：下载全文后走自动识别。
-            onFetchUrl = { raw, kind ->
-                musicAddOpen = false
-                scope.launch {
-                    val result = runCatching { withContext(Dispatchers.IO) { fetchScripts(raw) } }
-                    result.fold(
-                        onSuccess = { items -> reportMusicImport(importWithLxRetry(items, kind)) },
-                        onFailure = { th ->
-                            LOG.e("music-import-url-failed: " + th.message)
-                            Toast.makeText(
-                                context,
-                                "下载失败：" + (th.message ?: th.javaClass.simpleName),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        },
-                    )
-                }
-            },
         )
     }
 
@@ -851,22 +754,13 @@ private fun SubVisibilitySheet(onDismiss: () -> Unit) {
                     leadingIconRes = R.drawable.ic_config_live,
                 )
             }
-            SettingsCard(SettingsCardPosition.MIDDLE) {
+            SettingsCard(SettingsCardPosition.LAST) {
                 SettingsSwitchRow(
                     title = stringResource(R.string.miniapp_tab),
                     checked = ConfigMode.MiniApp !in hiddenModes,
                     onCheckedChange = { SubscribeVisibility.setHidden(ConfigMode.MiniApp, !it) },
                     subtitle = stringResource(R.string.sub_visibility_hint),
                     leadingIconRes = R.drawable.ic_config_miniapp,
-                )
-            }
-            SettingsCard(SettingsCardPosition.LAST) {
-                SettingsSwitchRow(
-                    title = stringResource(R.string.music_tab),
-                    checked = ConfigMode.Music !in hiddenModes,
-                    onCheckedChange = { SubscribeVisibility.setHidden(ConfigMode.Music, !it) },
-                    subtitle = stringResource(R.string.sub_visibility_hint),
-                    leadingIconRes = R.drawable.ic_config_music,
                 )
             }
         }

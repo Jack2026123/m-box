@@ -1090,7 +1090,7 @@ private fun EmptySourceCard() {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "去「配置管理 → 音乐」导入一个洛雪音源脚本，导入后这里就能搜歌、播放。",
+                text = "点顶部「源管理」导入一个洛雪音源脚本，导入后这里就能搜歌、播放。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

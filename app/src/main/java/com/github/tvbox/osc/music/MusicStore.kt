@@ -227,6 +227,8 @@ object MusicStore {
         if (kind == MusicSourceKind.MUSIC_FREE) {
             MusicFreeImport.validateForImport(code)?.let { return ImportResult.Invalid(it) }
         }
+        // 2026-12-04：引擎开关已去掉，装了 MF 插件就自动开（删光也不自动关）。
+        if (kind == MusicSourceKind.MUSIC_FREE) setMusicFreeEnabled(true)
 
         val meta = MusicScriptParser.parseMeta(code)
         val id = buildId(kind, code)
