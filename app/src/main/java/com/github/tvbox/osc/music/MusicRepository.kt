@@ -182,6 +182,8 @@ object MusicRepository {
      */
     suspend fun media(song: MusicSong, quality: String? = null): MusicMedia? =
         withContext(Dispatchers.IO) {
+            // 先清掉上一次搜索/播放留下的原因，免得本次失败时显示旧错误。
+            lastErrorFlow.value = ""
             val started = android.os.SystemClock.elapsedRealtime()
             // 1. 自身源取链
             var result = tryOwnSource(song, quality)
@@ -213,7 +215,9 @@ object MusicRepository {
                 }
             }
             WencoreMusicBridge.recordLatency(song.sourceId, android.os.SystemClock.elapsedRealtime() - started, false)
-            lastErrorFlow.value = "取不到播放地址"
+            // tryOwnSource 已记下具体原因时保留它（脚本加载失败等），
+            // 只有什么都没记下时才用通用提示。
+            if (lastErrorFlow.value.isBlank()) lastErrorFlow.value = "取不到播放地址"
             null
         }
 
@@ -257,8 +261,15 @@ object MusicRepository {
             return tryMusicFreeSource(source, usable, levels)
         }
 
-        val runtime = runCatching { LxRuntime.obtain(source) }.getOrNull() ?: return null
-        if (!runtime.isReady) return null
+        val runtime = runCatching { LxRuntime.obtain(source) }.getOrNull()
+        if (runtime == null) {
+            lastErrorFlow.value = if (source.codeMissing) "音源脚本为空，请重新导入" else "脚本运行时获取失败"
+            return null
+        }
+        if (!runtime.isReady) {
+            lastErrorFlow.value = runtime.lastError.ifBlank { "脚本未就绪（未注册请求处理器）" }
+            return null
+        }
 
         for (level in levels.distinct()) {
             val url = runCatching { runtime.getMusicUrl(usable.extra, level) }.getOrNull()
@@ -273,6 +284,7 @@ object MusicRepository {
                 " err=" + runtime.lastError +
                 " extraKeys=" + usable.extra.keys().asSequence().joinToString(","),
         )
+        lastErrorFlow.value = runtime.lastError.ifBlank { "脚本未返回播放地址" }
         return null
     }
 

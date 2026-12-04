@@ -289,11 +289,14 @@ object MusicStore {
     fun remove(id: String) {
         val next = sourcesFlow.value.filterNot { it.id == id }
         persist(next)
+        // 删掉的源不再留运行时，免得重导同内容时拿到旧的（可能已损坏的）运行时。
+        LxRuntime.release(id)
         if (activeFlow.value == id) setActive("")
     }
 
     fun removeAll() {
         persist(emptyList())
+        LxRuntime.releaseAll()
         setActive("")
     }
 

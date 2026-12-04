@@ -108,6 +108,9 @@ class LxRuntime private constructor(
     // ============================================================ 启动
 
     private fun ensureStarted() {
+        // 清掉上一次加载失败的记录，否则 obtain 的等待循环会在重试还没跑完时
+        // 就因为旧错误直接跳出。
+        lastError = ""
         jsExecutor.execute {
             if (destroyed.get()) return@execute
             try {
@@ -121,6 +124,9 @@ class LxRuntime private constructor(
 
     private fun boot() {
         if (ctx != null) return
+        // 上一次执行失败可能在 lx.on 之后才抛错，残留的 handler 属于已丢弃的上下文；
+        // 重试前先清掉，避免 isReady 误报。
+        requestHandler = null
         val context = QuickJSContext.create()
         context.setConsole(object : QuickJSContext.Console {
             override fun log(info: String?) {
@@ -139,12 +145,13 @@ class LxRuntime private constructor(
                 LOG.e("lxjs[" + sourceName + "] " + info.orEmpty())
             }
         })
-        ctx = context
-
         installLx(context)
 
         // 洛雪脚本是普通脚本（不是 module），直接执行
         context.evaluate(code, sourceName + ".js")
+        // 只有执行成功才认这个上下文：执行一半抛错时 ctx 保持空，
+        // 下次 obtain 才能重试，而不是永远卡在“未就绪”。
+        ctx = context
         lastError = ""
         LOG.i("lx-boot-ok " + sourceName)
     }
@@ -807,20 +814,28 @@ class LxRuntime private constructor(
         fun obtain(source: MusicSource): LxRuntime? {
             if (source.codeMissing) return null
             pool[source.id]?.let { existing ->
-                if (!existing.destroyed.get()) return existing
+                if (!existing.destroyed.get()) {
+                    // 之前加载失败会把未就绪的运行时留在池里；这里重新触发启动，
+                    // 让下一次播放有机会自愈，而不是永远毫秒级失败。
+                    existing.ensureStarted()
+                    return awaitReady(existing, source.name)
+                }
                 pool.remove(source.id)
             }
             val runtime = LxRuntime(source.code, source.name)
             pool[source.id] = runtime
             runtime.ensureStarted()
+            return awaitReady(runtime, source.name)
+        }
 
+        private fun awaitReady(runtime: LxRuntime, displayName: String): LxRuntime {
             val deadline = System.currentTimeMillis() + 8_000
             while (System.currentTimeMillis() < deadline) {
                 if (runtime.isReady || runtime.lastError.isNotBlank()) break
                 Thread.sleep(40)
             }
             LOG.i(
-                "lx-obtain [" + source.name + "] ready=" + runtime.isReady +
+                "lx-obtain [" + displayName + "] ready=" + runtime.isReady +
                     " platforms=" + runtime.sourcePlatforms.joinToString(",") +
                     (if (runtime.lastError.isBlank()) "" else " err=" + runtime.lastError),
             )
