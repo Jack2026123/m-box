@@ -56,23 +56,104 @@ class SearchLoader(
         }
     }
 
+    // 2026-12-04 搜索提速：直通搜索（对齐 muse：同步任务丢进线程池、结果直接
+    // 返回）。老的 getSearch 走 SourceChannel + EventBus + StateFlow 多层转发；
+    // 这里直接拿回解析后的 AbsXml，不发 EventBus、不进频道，调用方拿到就更新
+    // 列表。源不存在/空结果/异常返回 null，调用方按“无结果”处理。
+    // resultParser.json/xml 传 null 通道时只解析不投递（已验证：返回 data，不发事件）。
+    suspend fun searchDirect(sourceKey: String?, wd: String?, searchToken: String?, page: Int = 1): AbsXml? {
+        val sourceBean = ApiConfig.get().getSource(sourceKey)
+        if (sourceBean == null) {
+            DiagLog.log("search-direct: source missing key=$sourceKey wd=$wd")
+            return null
+        }
+        DiagLog.log("search-direct: wd=$wd source=${sourceBean.key} type=${sourceBean.type} page=$page")
+        val type = sourceBean.type
+        return try {
+            when (type) {
+                3 -> {
+                    val raw = fetchSpiderRaw(sourceBean, wd, page)
+                    resultParser.json(null, raw, sourceBean.key, searchToken)
+                }
+                0 -> {
+                    val raw = fetchApiRaw(sourceBean, wd, page)
+                    resultParser.xml(null, raw, sourceBean.key, searchToken)
+                }
+                1 -> {
+                    val raw = fetchApiRaw(sourceBean, wd, page)
+                    resultParser.json(null, raw, sourceBean.key, searchToken)
+                }
+                4 -> {
+                    val raw = fetchExtendedApiRaw(sourceBean, wd, page)
+                    resultParser.json(null, raw, sourceBean.key, searchToken)
+                }
+                else -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (th: Throwable) {
+            LOG.e("SourceViewModel", th)
+            null
+        }
+    }
+
+    private suspend fun fetchSpiderRaw(sourceBean: SourceBean, wd: String?, page: Int): String {
+        return withContext(Dispatchers.IO) {
+            val spider = ApiConfig.get().getCSP(sourceBean)
+            val quick = SearchSettings.isQuickOnlyEnabled()
+            if (page <= 1) {
+                SpiderDebug.logDispatch("search: site=" + (sourceBean.name ?: "") + "(" + (sourceBean.key ?: "") + ") keyword=" + wd + " quick=" + quick + " page=1")
+                val res = SpiderReaper.track(spider) { spider.searchContent(wd, quick) }
+                SpiderDebug.logDispatchResult(res)
+                res
+            } else {
+                SpiderDebug.logDispatch("search: site=" + (sourceBean.name ?: "") + "(" + (sourceBean.key ?: "") + ") keyword=" + wd + " quick=" + quick + " page=" + page)
+                val res = SpiderReaper.track(spider) { spider.searchContent(wd, quick, page.toString()) }
+                SpiderDebug.logDispatchResult(res)
+                res
+            }
+        }
+    }
+
+    private suspend fun fetchApiRaw(sourceBean: SourceBean, wd: String?, page: Int): String {
+        val type = sourceBean.type
+        return SourceHelper.siteGet(sourceBean) {
+            params("wd", wd)
+            if (type == 1) {
+                params("ac", "detail")
+            }
+            if (page > 1) {
+                params("pg", page.toString())
+            }
+        }
+    }
+
+    private suspend fun fetchExtendedApiRaw(sourceBean: SourceBean, wd: String?, page: Int): String {
+        val (extend, queryWd) = withContext(Dispatchers.IO) {
+            var queryWd = wd
+            try {
+                queryWd = URLEncoder.encode(queryWd, "UTF-8")
+            } catch (e: UnsupportedEncodingException) {
+                LOG.e("SourceViewModel", e)
+            }
+            SourceHelper.getFixUrlDirect(extendCache, gson, sourceBean.ext) to queryWd
+        }
+        return SourceHelper.siteGet(sourceBean) {
+            params("wd", queryWd)
+            params("ac", "detail")
+            params("quick", if (SearchSettings.isQuickOnlyEnabled()) "true" else "false")
+            if (extend != null && extend.isNotEmpty()) {
+                params("extend", extend)
+            }
+            if (page > 1) {
+                params("pg", page.toString())
+            }
+        }
+    }
+
     private suspend fun searchFromSpider(sourceBean: SourceBean, wd: String?, result: SourceChannel<AbsXml?>, searchToken: String?, page: Int) {
         try {
-            val search = withContext(Dispatchers.IO) {
-                val spider = ApiConfig.get().getCSP(sourceBean)
-                val quick = SearchSettings.isQuickOnlyEnabled()
-                if (page <= 1) {
-                    SpiderDebug.logDispatch("search: site=" + (sourceBean.name ?: "") + "(" + (sourceBean.key ?: "") + ") keyword=" + wd + " quick=" + quick + " page=1")
-                    val res = SpiderReaper.track(spider) { spider.searchContent(wd, quick) }
-                    SpiderDebug.logDispatchResult(res)
-                    res
-                } else {
-                    SpiderDebug.logDispatch("search: site=" + (sourceBean.name ?: "") + "(" + (sourceBean.key ?: "") + ") keyword=" + wd + " quick=" + quick + " page=" + page)
-                    val res = SpiderReaper.track(spider) { spider.searchContent(wd, quick, page.toString()) }
-                    SpiderDebug.logDispatchResult(res)
-                    res
-                }
-            }
+            val search = fetchSpiderRaw(sourceBean, wd, page)
             withContext(Dispatchers.IO) {
                 if (!TextUtils.isEmpty(search)) {
                     resultParser.json(result, search, sourceBean.key, searchToken)
@@ -92,15 +173,7 @@ class SearchLoader(
         val type = sourceBean.type
 
         try {
-            val body = SourceHelper.siteGet(sourceBean) {
-                params("wd", wd)
-                if (type == 1) {
-                    params("ac", "detail")
-                }
-                if (page > 1) {
-                    params("pg", page.toString())
-                }
-            }
+            val body = fetchApiRaw(sourceBean, wd, page)
             withContext(Dispatchers.IO) {
                 if (type == 0) {
                     resultParser.xml(result, body, sourceBean.key, searchToken)
@@ -117,28 +190,8 @@ class SearchLoader(
 
     private suspend fun searchFromExtendedApi(sourceBean: SourceBean, wd: String?, result: SourceChannel<AbsXml?>, searchToken: String?, page: Int) {
 
-        val (extend, queryWd) = withContext(Dispatchers.IO) {
-            var queryWd = wd
-            try {
-                queryWd = URLEncoder.encode(queryWd, "UTF-8")
-            } catch (e: UnsupportedEncodingException) {
-                LOG.e("SourceViewModel", e)
-            }
-            SourceHelper.getFixUrlDirect(extendCache, gson, sourceBean.ext) to queryWd
-        }
-
         try {
-            val body = SourceHelper.siteGet(sourceBean) {
-                params("wd", queryWd)
-                params("ac", "detail")
-                params("quick", if (SearchSettings.isQuickOnlyEnabled()) "true" else "false")
-                if (extend != null && extend.isNotEmpty()) {
-                    params("extend", extend)
-                }
-                if (page > 1) {
-                    params("pg", page.toString())
-                }
-            }
+            val body = fetchExtendedApiRaw(sourceBean, wd, page)
             withContext(Dispatchers.IO) { resultParser.json(result, body, sourceBean.key, searchToken) }
         } catch (e: CancellationException) {
             throw e

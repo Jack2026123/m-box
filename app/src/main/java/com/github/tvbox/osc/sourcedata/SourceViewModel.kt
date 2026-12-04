@@ -119,6 +119,11 @@ class SourceViewModel : ViewModel() {
         requestScope.launch(searchChain) { searchLoader.getSearch(sourceKey, wd, searchToken) }
     }
 
+    /** 直通搜索：同步拿回解析后的 AbsXml，不走 EventBus/频道（搜索首屏用，见 SearchLoader.searchDirect）。 */
+    suspend fun searchDirect(sourceKey: String?, wd: String?, searchToken: String?, page: Int = 1): AbsXml? {
+        return searchLoader.searchDirect(sourceKey, wd, searchToken, page)
+    }
+
     fun getSearchPage(sourceKey: String?, wd: String?, searchToken: String?, page: Int) {
         requestScope.launch(searchChain) { searchLoader.getSearch(sourceKey, wd, searchToken, page) }
     }

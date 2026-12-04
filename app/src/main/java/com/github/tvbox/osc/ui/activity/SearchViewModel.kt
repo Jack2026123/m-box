@@ -23,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -261,30 +262,34 @@ class SearchViewModel : ViewModel() {
         scope.launch {
             coroutineScope {
                 sources.map { bean ->
-                    async {
+                    // 直通线程池（对齐 muse）：每站直接在 IO 线程上跑 searchDirect，
+                    // 结果当场拿回、直接更新列表，不再经 Main 调度器 + EventBus 转发。
+                    async(Dispatchers.IO) {
                         semaphore.withPermit {
                             if (myToken != token) return@async
                             val key = bean.key.orEmpty()
-                            val done = kotlinx.coroutines.CompletableDeferred<Unit>()
-                            pendingSources[key] = done
                             // 站点自带 timeout（秒）优先，否则用全局（对齐昏黄单站时限）
                             val timeoutMs = when {
                                 bean.timeout > 0 -> bean.timeout * 1000L
                                 else -> defaultTimeoutMs
                             }
                             try {
-                                val finished = withTimeoutOrNull(timeoutMs) {
-                                    searchCaller.getSearch(key, t, tokenStr)
-                                    done.await()
-                                    true
+                                val data = withTimeoutOrNull(timeoutMs) {
+                                    searchCaller.searchDirect(key, t, tokenStr)
                                 }
-                                // 超时或未回调：标记 Done，避免一直转圈
-                                if (finished == null && myToken == token) {
-                                    pendingSources.remove(key, done)
+                                if (myToken != token) return@async
+                                if (data == null) {
                                     markSourceDoneEmpty(key)
+                                } else {
+                                    val videos = data.movie?.videoList.orEmpty()
+                                        .filter { !exactMatch.value || SearchSettings.isExactMatch(it.name, searchedTitle.value) }
+                                        .sortedByDescending { it.name?.trim() == searchedTitle.value }
+                                    updateResult(key, videos)
                                 }
-                            } finally {
-                                pendingSources.remove(key, done)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                if (myToken == token) markSourceDoneEmpty(key)
                             }
                         }
                     }
@@ -295,13 +300,14 @@ class SearchViewModel : ViewModel() {
     }
 
     private fun markSourceDoneEmpty(sourceKey: String) {
-        val current = results.value
-        if (current.none { it.sourceKey == sourceKey }) return
-        results.value = current.map {
-            if (it.sourceKey == sourceKey && it.state == ResultState.Pending) {
-                it.copy(state = ResultState.Done, videos = emptyList(), arrivedAt = arriveSeq++)
-            } else {
-                it
+        if (results.value.none { it.sourceKey == sourceKey }) return
+        results.update { current ->
+            current.map {
+                if (it.sourceKey == sourceKey && it.state == ResultState.Pending) {
+                    it.copy(state = ResultState.Done, videos = emptyList(), arrivedAt = arriveSeq++)
+                } else {
+                    it
+                }
             }
         }
     }
@@ -328,11 +334,14 @@ class SearchViewModel : ViewModel() {
     }
 
     private fun updateResult(sourceKey: String, videos: List<Movie.Video>) {
-        results.value = results.value.map {
-            if (it.sourceKey == sourceKey) {
-                SourceResult(sourceKey, it.sourceName, ResultState.Done, videos, ++arriveSeq, 1, videos.size, false, videos.isNotEmpty())
-            } else {
-                it
+        // 直通路径在 IO 线程上并发更新 results，用 update 做原子 CAS，避免读-改-写丢更新。
+        results.update { current ->
+            current.map {
+                if (it.sourceKey == sourceKey) {
+                    SourceResult(sourceKey, it.sourceName, ResultState.Done, videos, ++arriveSeq, 1, videos.size, false, videos.isNotEmpty())
+                } else {
+                    it
+                }
             }
         }
     }
@@ -373,8 +382,10 @@ class SearchViewModel : ViewModel() {
         if (title.isEmpty()) return
         val myToken = token
         val nextPage = current.page + 1
-        results.value = results.value.map {
-            if (it.sourceKey == sourceKey) it.copy(loadingNext = true) else it
+        results.update { list ->
+            list.map {
+                if (it.sourceKey == sourceKey) it.copy(loadingNext = true) else it
+            }
         }
         val done = kotlinx.coroutines.CompletableDeferred<Unit>()
         nextPagePending[sourceKey] = done
@@ -393,8 +404,10 @@ class SearchViewModel : ViewModel() {
             if (myToken != token) return@launch
             val now = results.value.firstOrNull { it.sourceKey == sourceKey } ?: return@launch
             if (now.loadingNext && now.page == current.page) {
-                results.value = results.value.map {
-                    if (it.sourceKey == sourceKey) it.copy(loadingNext = false) else it
+                results.update { list ->
+                    list.map {
+                        if (it.sourceKey == sourceKey) it.copy(loadingNext = false) else it
+                    }
                 }
             }
         }
@@ -405,25 +418,31 @@ class SearchViewModel : ViewModel() {
         if (current.state != ResultState.Done) return
         if (page != current.page + 1) return
         if (videos.isEmpty()) {
-            results.value = results.value.map {
-                if (it.sourceKey == sourceKey) it.copy(loadingNext = false, hasMore = false) else it
+            results.update { list ->
+                list.map {
+                    if (it.sourceKey == sourceKey) it.copy(loadingNext = false, hasMore = false) else it
+                }
             }
             return
         }
         val existingKeys = current.videos.map { videoKey(sourceKey, it) }.toHashSet()
         val fresh = videos.filter { videoKey(sourceKey, it) !in existingKeys }
         if (fresh.isEmpty()) {
-            results.value = results.value.map {
-                if (it.sourceKey == sourceKey) it.copy(loadingNext = false, hasMore = false) else it
+            results.update { list ->
+                list.map {
+                    if (it.sourceKey == sourceKey) it.copy(loadingNext = false, hasMore = false) else it
+                }
             }
             return
         }
         val shortPage = current.firstPageSize >= 2 && videos.size < current.firstPageSize / 2
-        results.value = results.value.map {
-            if (it.sourceKey == sourceKey) {
-                it.copy(videos = it.videos + fresh, page = page, loadingNext = false, hasMore = !shortPage)
-            } else {
-                it
+        results.update { list ->
+            list.map {
+                if (it.sourceKey == sourceKey) {
+                    it.copy(videos = it.videos + fresh, page = page, loadingNext = false, hasMore = !shortPage)
+                } else {
+                    it
+                }
             }
         }
     }

@@ -26,7 +26,10 @@ class JsLoader {
     private var recentKey: String = ""
 
     private val clearGeneration: AtomicLong = AtomicLong(0)
-    private val creationLock: Any = Any()
+    // 2026-12-04 搜索提速：删掉全局 creationLock（同 pyLoader 的改法，对齐 muse）。
+    // 之前建 JS 蜘蛛全串行——一个蜘蛛 init 慢/卡住（远端 .js/jar 下载、QuickJS
+    // 初始化）就堵住其他所有站的创建。现锁外创建 + putIfAbsent 去重，慢蜘蛛
+    // 不再堵住其他站；spiders 是 ConcurrentHashMap。
     private val destroyExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "js-loader-destroy") }
 
     fun clear() {
@@ -144,39 +147,38 @@ class JsLoader {
             return it
         }
         val generation = clearGeneration.get()
-        synchronized(creationLock) {
-            val cached = spiders[key]
-            if (cached != null) {
-                Log.i("JSLoader", "echo-getSpider cached " + key)
-                return cached
-            }
-            var classLoader: Class<*>? = null
-            if (!jar.isNullOrEmpty()) {
-                val urls = RegexUtils.getPattern(";md5;").split(jar)
-                val jarUrl = urls[0]
-                val jarKey = requireNotNull(MD5.string2MD5(jarUrl)) { "jar md5 is null" }
-                val jarMd5 = if (urls.size > 1) urls[1].trim { it <= ' ' } else ""
-                classLoader = loadJarInternal(jarUrl, jarMd5, jarKey)
-            }
-            var sp: Spider? = null
-            try {
-                Log.i("JSLoader", "echo-getSpider load")
-                val created = JsSpider(key, requireNotNull(api) { "js api is null" }, classLoader)
-                sp = created
-                created.siteKey = key
-                created.init(AppContextHolder.context(), ext)
-                if (generation == clearGeneration.get()) {
-                    spiders[key] = created
-                    return created
-                }
+        // 锁外创建：不复用全局 creationLock，慢蜘蛛不再堵住其他站。
+        var classLoader: Class<*>? = null
+        if (!jar.isNullOrEmpty()) {
+            val urls = RegexUtils.getPattern(";md5;").split(jar)
+            val jarUrl = urls[0]
+            val jarKey = requireNotNull(MD5.string2MD5(jarUrl)) { "jar md5 is null" }
+            val jarMd5 = if (urls.size > 1) urls[1].trim { it <= ' ' } else ""
+            classLoader = loadJarInternal(jarUrl, jarMd5, jarKey)
+        }
+        var sp: Spider? = null
+        try {
+            Log.i("JSLoader", "echo-getSpider load")
+            val created = JsSpider(key, requireNotNull(api) { "js api is null" }, classLoader)
+            sp = created
+            created.siteKey = key
+            created.init(AppContextHolder.context(), ext)
+            if (generation != clearGeneration.get()) {
                 destroyLater(created)
                 return SpiderNull()
-            } catch (th: Throwable) {
-                LOG.i("echo-getSpider-error " + th.message)
-                sp?.let { destroyLater(it) }
             }
-            return SpiderNull()
+            val prev = spiders.putIfAbsent(key, created)
+            if (prev != null) {
+                // 另一线程先建好了，用它的，销毁自己这个。
+                destroyLater(created)
+                return prev
+            }
+            return created
+        } catch (th: Throwable) {
+            LOG.i("echo-getSpider-error " + th.message)
+            sp?.let { destroyLater(it) }
         }
+        return SpiderNull()
     }
 
     private fun destroyLater(spider: Spider) {
