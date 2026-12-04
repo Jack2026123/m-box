@@ -586,7 +586,7 @@ fun HomePage(
                     )
                 }
                 // 折叠：与影廊同一套页面骨架，顶部与分类行都做折叠海报墙
-                // （横向三折叠，折角 ±20°，折数 = 列数，比影廊更立体）。
+                // （横向三折叠，折角 ±28°，折数 = 列数，比影廊更立体）。
                 HomeSettings.HomeLayout.Fold -> {
                     HomeCarouselLayout(
                         vm = vm,
@@ -793,7 +793,7 @@ internal fun PartitionSection(
 
             HomeViewModel.PartitionState.Ready -> {
                 // 海报墙行与轮播顶部共用同一套排布：透视倾斜、交错下沉；
-                // 折叠行：横向三折叠（折角 ±20°，轻轻折过去），三张贴紧成一组。
+                // 折叠行：横向三折叠（折角 ±28°，形成一个 V 形折面），三张贴紧成一组。
                 val cameraDistance = if (foldWall) foldCameraDistance() else wallCameraDistance()
                 val wallCols = wallColumns.coerceIn(1, 4)
                 val rowContent: LazyListScope.() -> Unit = {

@@ -39,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -120,8 +122,11 @@ fun SearchSettingsSheet(onDismiss: () -> Unit, onSelectionChanged: () -> Unit) {
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
             )
             // 1.92：六种布局，一行六个胶囊（只做轮播，分区、榜单已拿掉；影廊是海报墙布局，折叠是折叠海报墙布局）。
+            // 一排六个胶囊，每个要显示完整两个字（沉浸/普通/简约/轮播/影廊/折叠）：
+            // 字号 12sp、左右内边距 6dp、间距 6dp，不然默认 14sp + 14dp 内边距
+            // 会把第二个字挤掉、只剩一个字。
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
@@ -131,36 +136,48 @@ fun SearchSettingsSheet(onDismiss: () -> Unit, onSelectionChanged: () -> Unit) {
                     checked = homeLayout == HomeSettings.HomeLayout.Horizontal,
                     onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Horizontal) },
                     modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    horizontalPadding = 6.dp,
                 )
                 SearchToggleCapsule(
                     text = stringResource(R.string.search_layout_vertical),
                     checked = homeLayout == HomeSettings.HomeLayout.Vertical,
                     onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Vertical) },
                     modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    horizontalPadding = 6.dp,
                 )
                 SearchToggleCapsule(
                     text = stringResource(R.string.search_layout_simple),
                     checked = homeLayout == HomeSettings.HomeLayout.Simple,
                     onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Simple) },
                     modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    horizontalPadding = 6.dp,
                 )
                 SearchToggleCapsule(
                     text = stringResource(R.string.search_layout_carousel),
                     checked = homeLayout == HomeSettings.HomeLayout.Carousel,
                     onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Carousel) },
                     modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    horizontalPadding = 6.dp,
                 )
                 SearchToggleCapsule(
                     text = stringResource(R.string.search_layout_gallery),
                     checked = homeLayout == HomeSettings.HomeLayout.Gallery,
                     onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Gallery) },
                     modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    horizontalPadding = 6.dp,
                 )
                 SearchToggleCapsule(
                     text = stringResource(R.string.search_layout_fold),
                     checked = homeLayout == HomeSettings.HomeLayout.Fold,
                     onToggle = { HomeSettings.setLayout(HomeSettings.HomeLayout.Fold) },
                     modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    horizontalPadding = 6.dp,
                 )
             }
         },
@@ -376,13 +393,17 @@ private fun SourceCard(
     }
 }
 
-/** 1.92：搜索开关胶囊（精准搜/快速搜/繁简搜）——各自点按开关，选中=开（主色底），未选=关（描边）。 */
+/** 1.92：搜索开关胶囊（精准搜/快速搜/繁简搜）——各自点按开关，选中=开（主色底），未选=关（描边）。
+ * fontSize/horizontalPadding：布局行六个胶囊一排时传小一点（12sp/6dp），
+ * 不然两个字的名字放不下、会被截成一个字；不传时保持默认（titleSmall/14dp）。 */
 @Composable
 private fun SearchToggleCapsule(
     text: String,
     checked: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    horizontalPadding: Dp = 14.dp,
 ) {
     Box(
         modifier = modifier
@@ -398,12 +419,13 @@ private fun SearchToggleCapsule(
                 shape = RoundedCornerShape(20.dp),
             )
             .clickable { onToggle() }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.titleSmall,
+            style = if (fontSize == TextUnit.Unspecified) MaterialTheme.typography.titleSmall
+            else MaterialTheme.typography.titleSmall.copy(fontSize = fontSize),
             color = if (checked) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
