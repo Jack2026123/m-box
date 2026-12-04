@@ -97,7 +97,7 @@ class SearchLoader(
         }
     }
 
-    private suspend fun fetchSpiderRaw(sourceBean: SourceBean, wd: String?, page: Int): String {
+    private suspend fun fetchSpiderRaw(sourceBean: SourceBean, wd: String?, page: Int): String? {
         return withContext(Dispatchers.IO) {
             val spider = ApiConfig.get().getCSP(sourceBean)
             val quick = SearchSettings.isQuickOnlyEnabled()

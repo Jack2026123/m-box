@@ -462,6 +462,14 @@ class SpiderLoader {
         }
     }
 
+    // 2026-12-04 切源秒开：预热任务因暂停跳过时取消标记，resume 再触发时可重试；
+    // 否则该源被标记为“已预热”却从未建蜘蛛，之后永远不再预热。
+    fun unmarkWarmed(warmKey: String) {
+        synchronized(warmedSearchSpiderKeys) {
+            warmedSearchSpiderKeys.remove(warmKey)
+        }
+    }
+
     fun proxyInvokeJar(param: Map<String, String>): Array<Any?>? {
         return jarLoader.proxyInvoke(param)
     }
