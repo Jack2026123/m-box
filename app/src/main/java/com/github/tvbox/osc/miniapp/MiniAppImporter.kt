@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.miniapp
 
 import android.util.Base64
+import com.github.catvod.crawler.DebugLogStore
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -60,7 +61,8 @@ object MiniAppImporter {
             t.contains("col_type") && t.contains("find_rule")
 
     suspend fun resolve(input: String): Result = withContext(Dispatchers.IO) {
-        try {
+        var errCause: String? = null
+        val result = try {
             val trimmed = input.trim()
             when {
                 trimmed.startsWith("rule://") -> {
@@ -151,10 +153,28 @@ object MiniAppImporter {
                 }
             }
         } catch (e: IOException) {
+            errCause = e.message ?: e.toString()
             Result.Err(Kind.NETWORK)
         } catch (e: Exception) {
+            errCause = e.message ?: e.toString()
             Result.Err(Kind.PARSE)
         }
+        if (result is Result.Err) {
+            DebugLogStore.add(
+                "miniapp",
+                "导入失败 [" + kindText(result.kind) + "]" +
+                    (errCause?.let { " 原因=$it" } ?: "") +
+                    " 输入=" + input.trim().take(60).replace("\n", " "),
+            )
+        }
+        result
+    }
+
+    private fun kindText(kind: Kind): String = when (kind) {
+        Kind.EXPIRED -> "云口令已过期或内容为空"
+        Kind.NETWORK -> "网络失败"
+        Kind.PARSE -> "解析失败"
+        Kind.TITLE_EMPTY -> "标题为空"
     }
 
     // 1.50：云2 · textdb（魔影 i22.java 同款）。口令形如 云2oooole/apidb/<key>，

@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.github.catvod.crawler.DebugLogStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -75,6 +76,7 @@ class EdgeTtsPlayer(private val appContext: Context) {
         stop()
         val segments = splitSegments(text)
         if (segments.isEmpty()) {
+            DebugLogStore.add("read", "Edge朗读失败 原因=正文为空，无法朗读")
             postMain { onError?.invoke("正文为空，无法朗读") } // i18n: keep
             return
         }
@@ -108,6 +110,7 @@ class EdgeTtsPlayer(private val appContext: Context) {
                     } else {
                         e.message ?: "网络朗读失败" // i18n: keep
                     }
+                    DebugLogStore.add("read", "Edge朗读失败 原因=" + (e.message ?: e.javaClass.simpleName))
                     postMain { onError?.invoke(reason) }
                 }
             } finally {

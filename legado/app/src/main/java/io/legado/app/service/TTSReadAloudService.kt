@@ -78,6 +78,9 @@ class TTSReadAloudService : BaseReadAloudService(), TextToSpeech.OnInitListener 
                 play()
             }
         } else {
+            // 只 toast 不记日志，失败原因在悬浮日志里看不到；补记 AppLog，
+            // 它经 DiagHook 进 FloatLog（read: 前缀），下次导日志就能看到。
+            AppLog.put("${getString(R.string.tts_init_failed)}（status=$status）")
             toastOnUi(R.string.tts_init_failed)
         }
     }
@@ -231,6 +234,7 @@ class TTSReadAloudService : BaseReadAloudService(), TextToSpeech.OnInitListener 
         }
 
         override fun onError(utteranceId: String?, errorCode: Int) {
+            AppLog.put("tts朗读出错 utteranceId=$utteranceId errorCode=$errorCode（第${nowSpeak + 1}段）")
             LogUtils.d(
                 TAG,
                 "onError nowSpeak:$nowSpeak pageIndex:$pageIndex utteranceId:$utteranceId errorCode:$errorCode"
@@ -253,6 +257,7 @@ class TTSReadAloudService : BaseReadAloudService(), TextToSpeech.OnInitListener 
 
         @Deprecated("Deprecated in Java")
         override fun onError(s: String) {
+            AppLog.put("tts朗读出错 $s（第${nowSpeak + 1}段）")
             LogUtils.d(TAG, "onError nowSpeak:$nowSpeak pageIndex:$pageIndex s:$s")
             nextParagraph()
         }

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.reading
 
+import com.github.catvod.crawler.DebugLogStore
 import com.github.tvbox.osc.reader.ReaderContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -46,10 +47,18 @@ object LegadoChapterProvider {
         val chapter = entry.chapters.getOrNull(index) ?: return null
         return withContext(Dispatchers.IO) {
             entry.mutex.withLock {
-                runCatching { entry.webBook.loadContent(entry.book, chapter) }
-                    .getOrNull()
-                    ?.let { content ->
-                        when (content) {
+                val loaded = runCatching { entry.webBook.loadContent(entry.book, chapter) }
+                val content = loaded.getOrNull()
+                if (content == null) {
+                    val err = loaded.exceptionOrNull()
+                    DebugLogStore.add(
+                        "read",
+                        "章节加载失败 [" + entry.book.name + "] 第" + (index + 1) + "章《" + chapter.name + "》 源=" + entry.source.bookSourceName +
+                            " 原因=" + (err?.message ?: err?.toString() ?: "正文为空"),
+                    )
+                    return@withLock null
+                }
+                when (content) {
                             is LegadoContent.Text -> ReaderContent.Novel(
                                 inlineText = content.body,
                                 textUrl = null,
@@ -75,7 +84,6 @@ object LegadoChapterProvider {
                                 headers = emptyMap(),
                             )
                         }
-                    }
             }
         }
     }

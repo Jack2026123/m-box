@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.reading
 
+import com.github.catvod.crawler.DebugLogStore
 import com.github.tvbox.osc.ui.page.SubscribeSource
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.KV
@@ -99,9 +100,14 @@ object ReadingStore {
                     "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
             )
             .build()
-        return LegadoFetcher.client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IllegalStateException("HTTP " + response.code)
-            response.body?.string() ?: throw IllegalStateException("empty body")
+        return try {
+            LegadoFetcher.client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IllegalStateException("HTTP " + response.code)
+                response.body?.string() ?: throw IllegalStateException("empty body")
+            }
+        } catch (e: Exception) {
+            DebugLogStore.add("read", "小说源订阅拉取失败 url=" + url + " 原因=" + (e.message ?: e.toString()))
+            throw e
         }
     }
 

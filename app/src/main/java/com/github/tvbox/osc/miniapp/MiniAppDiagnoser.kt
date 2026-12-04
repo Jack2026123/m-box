@@ -2,6 +2,7 @@ package com.github.tvbox.osc.miniapp
 
 import android.content.Context
 import android.os.SystemClock
+import com.github.catvod.crawler.DebugLogStore
 import com.github.tvbox.osc.miniapp.engine.MiniAppEngine
 import com.github.tvbox.osc.miniapp.engine.MiniAppHost
 import com.github.tvbox.osc.miniapp.engine.MiniAppListItem
@@ -387,6 +388,13 @@ object MiniAppDiagnoser {
             } catch (_: Throwable) {
             }
         }
-        return DiagReport(item.name, item.source, ArrayList(steps), cancelled, startedAt, System.currentTimeMillis())
+        val report = DiagReport(item.name, item.source, ArrayList(steps), cancelled, startedAt, System.currentTimeMillis())
+        val failed = report.steps.filter { it.status == DiagStatus.FAIL }
+        DebugLogStore.add(
+            "miniapp",
+            "运行检测 [" + item.name + "] 通过 " + report.passCount + " / 失败 " + report.failCount +
+                if (failed.isEmpty()) "" else "：" + failed.joinToString("；") { it.name + "：" + it.detail },
+        )
+        return report
     }
 }

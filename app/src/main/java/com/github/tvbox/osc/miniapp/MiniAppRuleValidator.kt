@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.miniapp
 
+import com.github.catvod.crawler.DebugLogStore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -16,9 +17,14 @@ object MiniAppRuleValidator {
         val details = ArrayList<String>()
         val text = raw.trim()
         if (text.isEmpty()) {
+            DebugLogStore.add("miniapp", "规则检验失败 [内容为空]")
             return Report(false, "内容为空", listOf("请粘贴完整规则 JSON（以 { 开头）"))
         }
         if (!text.startsWith("{")) {
+            DebugLogStore.add(
+                "miniapp",
+                "规则检验失败 [不是 JSON 对象] 开头=" + text.take(40).replace("\n", " "),
+            )
             return Report(
                 false,
                 "不是 JSON 对象",
@@ -31,6 +37,7 @@ object MiniAppRuleValidator {
         val obj = try {
             JSONObject(text)
         } catch (e: Throwable) {
+            DebugLogStore.add("miniapp", "规则检验失败 [JSON 语法错误] 原因=" + (e.message ?: e.toString()))
             return Report(false, "JSON 语法错误", listOf(e.message ?: e.toString()))
         }
 
@@ -104,6 +111,9 @@ object MiniAppRuleValidator {
             missingTitle -> "基本可用：缺标题"
             warns.isNotEmpty() -> "通过：JSON 合法（有兼容提示）"
             else -> "通过：JSON 合法，基本字段齐全"
+        }
+        if (!ok) {
+            DebugLogStore.add("miniapp", "规则检验失败 [$summary] " + details.joinToString("；"))
         }
         return Report(ok, summary, details)
     }
