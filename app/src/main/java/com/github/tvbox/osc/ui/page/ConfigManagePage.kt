@@ -2,6 +2,8 @@ package com.github.tvbox.osc.ui.page
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -97,7 +99,11 @@ import com.github.tvbox.osc.ui.components.appCardShape
 import com.github.tvbox.osc.ui.components.glassSurface
 import com.github.tvbox.osc.ui.theme.LocalAnimFactor
 import com.github.tvbox.osc.ui.theme.cardContainer
+import com.github.tvbox.osc.io.handleLocalConfigResult
+import com.github.tvbox.osc.io.startLocalConfig
 import com.github.tvbox.osc.util.HistoryHelper
+import com.github.tvbox.osc.util.PermissionHelper
+import com.github.tvbox.osc.util.SpiderStorageNotice
 import com.github.tvbox.osc.util.TmdbApi
 import androidx.compose.foundation.BorderStroke
 import com.github.tvbox.osc.ui.components.capsuleGroupAccentColor
@@ -117,6 +123,72 @@ private fun badgeText(name: String, url: String, emptyText: String): String = wh
 fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 本地音源文件选择器：就地注册，任意宿主 Activity 都能打开
+    // （原来要求 ConfigManageActivity，从 🎵 音乐页进音源管理时打不开）。
+    val launchMusicFiles = rememberMusicImportManyLauncher()
+    // 本地配置文件选择器：同理就地注册；结果处理沿用 io 层的 handleLocalConfigResult。
+    val localConfigLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val activity = context.findActivityOrNull()
+        if (uri != null && activity != null) {
+            handleLocalConfigResult(activity, uri) { needTree ->
+                if (needTree) {
+                    // 只有 ConfigManageActivity 能继续选源目录；其他宿主下跳过这步。
+                    (activity as? ConfigManageActivity)?.settleUnreachableSource(uri)
+                }
+            }
+        }
+    }
+
+    /** 本地配置文件导入：先查“所有文件访问”授权，再打开系统文件选择（就地注册，不要求特定宿主）。 */
+    fun pickLocalConfigFile(onPicked: (api: String) -> Unit) {
+        val activity = context.findActivityOrNull()
+        if (activity == null) {
+            LOG.e(
+                "ConfigManage",
+                "pick local: host activity missing, context=" + context.javaClass.name,
+                null,
+            )
+            Toast.makeText(context, R.string.config_pick_local_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 与 ConfigManageActivity.launchLocalConfig 同款时机：点选本地文件前先查授权，
+        // 未授权先跳系统授权页，授权返回后自动继续打开文件选择器；被拒绝时明确提示。
+        if (!PermissionHelper.isStorageGranted(activity)) {
+            SpiderStorageNotice.suppress()
+            PermissionHelper.requestStorage(activity) { _, _ ->
+                if (PermissionHelper.isStorageGranted(activity)) {
+                    launchLocalConfigPicker(onPicked)
+                } else {
+                    Toast.makeText(
+                        context,
+                        R.string.config_pick_local_permission_denied,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            return
+        }
+        launchLocalConfigPicker(onPicked)
+    }
+
+    fun launchLocalConfigPicker(onPicked: (api: String) -> Unit) {
+        try {
+            startLocalConfig(localConfigLauncher) { api -> onPicked(api) }
+        } catch (th: Throwable) {
+            LOG.e("ConfigManage", th)
+            Toast.makeText(
+                context,
+                context.getString(
+                    R.string.config_pick_local_launch_failed,
+                    th.message ?: th.javaClass.simpleName,
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
     // 音乐导入结果汇报：逐字复用 MusicConfigPanel.report 的口径
     // （新增 / 补全 / 已存在 / 失败），只把面板内局部 toast 改成直接 Toast。
     fun reportMusicImport(results: List<MusicStore.ImportResult>) {
@@ -563,17 +635,7 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                 addDialogOpen = false
             },
             onPickFile = { onPicked ->
-                val host = context.findActivityOrNull() as? ConfigManageActivity
-                if (host != null) {
-                    host.launchLocalConfig { api -> onPicked(api) }
-                } else {
-                    LOG.e(
-                        "ConfigManage",
-                        "pick local: host activity missing, context=" + context.javaClass.name,
-                        null,
-                    )
-                    Toast.makeText(context, R.string.config_pick_local_unavailable, Toast.LENGTH_SHORT).show()
-                }
+                pickLocalConfigFile(onPicked)
             },
         )
     }
@@ -594,17 +656,8 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
             title = "添加音乐源",
             onDismiss = { musicAddOpen = false },
             onPickFiles = { kind ->
-                val host = context.findActivityOrNull() as? ConfigManageActivity
-                if (host == null) {
-                    Toast.makeText(
-                        context,
-                        R.string.config_pick_local_unavailable,
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    return@MusicImportDialog
-                }
                 // 批量选：19 个脚本一次框完，不用点 19 次
-                host.launchMusicImportMany { items ->
+                launchMusicFiles { items ->
                     val all = ArrayList<Pair<String, String>>()
                     for ((name, text) in items) {
                         // 单个文件里也可能拼了好几个脚本，切开一起导

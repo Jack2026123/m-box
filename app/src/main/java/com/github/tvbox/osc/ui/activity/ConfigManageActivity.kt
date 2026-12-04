@@ -303,7 +303,9 @@ class ConfigManageActivity : BaseActivity() {
         sourceTreeLauncher.launch(null)
     }
 
-    private fun settleUnreachableSource(uri: Uri) {
+    // internal：ConfigManageScreen 里就地注册的本地配置文件选择器，导入的配置缺文件时
+    // 仍要走这里继续选源目录（该页实际宿主就是 ConfigManageActivity）。
+    internal fun settleUnreachableSource(uri: Uri) {
         if (PermissionHelper.isStorageGranted(this)) {
             launchSourceTree()
             return

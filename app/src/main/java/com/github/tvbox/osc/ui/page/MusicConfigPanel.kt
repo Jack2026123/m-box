@@ -1,6 +1,13 @@
 package com.github.tvbox.osc.ui.page
 
+import android.content.ContentResolver
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.layout.Box
@@ -50,7 +57,6 @@ import com.github.tvbox.osc.music.MusicStore
 import com.github.tvbox.osc.music.MusicSubscriptions
 import com.github.tvbox.osc.music.WencoreMusicBridge
 import com.github.tvbox.osc.player.ui.findActivityOrNull
-import com.github.tvbox.osc.ui.activity.ConfigManageActivity
 import com.github.tvbox.osc.ui.components.SettingsCard
 import com.github.tvbox.osc.ui.components.SettingsCardPosition
 import com.github.tvbox.osc.ui.components.SettingsRow
@@ -62,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.ZipInputStream
 
 /**
  * 音乐源管理（P1）。
@@ -98,6 +105,9 @@ fun MusicConfigPanel() {
     var healthMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     // MusicFree 引擎开关（提到顶层：Composable 的 collectAsState 不能放在 item lambda 里）
     val mfEnabled by MusicStore.musicFreeEnabled.collectAsState()
+    // 本地文件选择器：就地注册，任意宿主 Activity 都能打开（原来要求 ConfigManageActivity，
+    // 从 🎵 音乐页进音源管理时打不开）。
+    val launchMusicFiles = rememberMusicImportManyLauncher()
 
     val enabledCount = sources.count { it.enabled && !it.codeMissing }
 
@@ -317,17 +327,8 @@ fun MusicConfigPanel() {
         MusicImportDialog(
             onDismiss = { addOpen = false },
             onPickFiles = { kind ->
-                val host = context.findActivityOrNull() as? ConfigManageActivity
-                if (host == null) {
-                    Toast.makeText(
-                        context,
-                        R.string.config_pick_local_unavailable,
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    return@MusicImportDialog
-                }
                 // 批量选：19 个脚本一次框完，不用点 19 次
-                host.launchMusicImportMany { items ->
+                launchMusicFiles { items ->
                     val all = ArrayList<Pair<String, String>>()
                     for ((name, text) in items) {
                         // 单个文件里也可能拼了好几个脚本，切开一起导
@@ -851,6 +852,119 @@ internal fun fetchScripts(raw: String): List<Pair<String, String>> {
     return results
 }
 
+/**
+ * 本地音源文件选择器（宿主无关）：在任意 Activity 里都能打开系统文件选择，
+ * 一次选多个 .js（或内含多个 .js 的 .zip），读回文本后回调。
+ *
+ * 之前三处都写死 `context.findActivityOrNull() as? ConfigManageActivity`，
+ * 再调 `host.launchMusicImportMany`——从 🎵 音乐页（MainActivity 宿主）进音源管理
+ * 时 cast 为 null，直接弹“无法打开文件选择”，选择器根本没打开。
+ * 这里用 rememberLauncherForActivityResult 就地注册，不再要求特定宿主；
+ * 读文件 / 解 zip 的逻辑与 ConfigManageActivity.launchMusicImportMany 逐字一致
+ * （一次多选、zip 按条目拆 .js，单个文件里多个脚本由调用方 splitScripts 再切）。
+ * MusicConfigPanel 与 ConfigManagePage 的音乐导入共用。
+ */
+@Composable
+internal fun rememberMusicImportManyLauncher(): ((List<Pair<String, String>>) -> Unit) -> Unit {
+    val context = LocalContext.current
+    var pendingResult by remember { mutableStateOf<((List<Pair<String, String>>) -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        val onResult = pendingResult
+        pendingResult = null
+        if (uris.isNullOrEmpty() || onResult == null) return@rememberLauncherForActivityResult
+        Thread {
+            val items = ArrayList<Pair<String, String>>()
+            val failures = ArrayList<String>()
+            val resolver = context.contentResolver
+            for (uri in uris) {
+                runCatching {
+                    val name = queryMusicDisplayName(resolver, uri)
+                        ?: uri.lastPathSegment?.substringAfterLast('/')
+                        ?: "music"
+                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("empty file")
+                    val extracted = extractMusicItems(name, bytes)
+                    if (extracted.isEmpty()) throw IllegalStateException("zip 里没有 .js：" + name)
+                    items.addAll(extracted)
+                }.onFailure { th ->
+                    LOG.e("ConfigManage-music-import-many", th)
+                    failures.add(th.message ?: th.javaClass.simpleName)
+                }
+            }
+            Handler(Looper.getMainLooper()).post {
+                if (items.isEmpty()) {
+                    Toast.makeText(
+                        context,
+                        "一个文件都没读成功" + if (failures.isNotEmpty()) "：" + failures.first() else "",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    onResult(items)
+                }
+            }
+        }.start()
+    }
+    return { onResult ->
+        pendingResult = onResult
+        try {
+            launcher.launch(
+                arrayOf(
+                    "application/javascript",
+                    "application/zip",
+                    "text/*",
+                    "application/octet-stream",
+                    "*/*",
+                ),
+            )
+        } catch (th: Throwable) {
+            pendingResult = null
+            LOG.e("ConfigManage-music-import-many", th)
+            Toast.makeText(
+                context,
+                context.getString(
+                    R.string.config_pick_local_launch_failed,
+                    th.message ?: th.javaClass.simpleName,
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+}
+
+private fun queryMusicDisplayName(resolver: ContentResolver, uri: Uri): String? =
+    resolver.query(uri, null, null, null, null)?.use { cursor ->
+        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+    }
+
+/**
+ * 音乐源文件解包：.zip 按文件名后缀或 PK magic（0x50 0x4B）识别，ZipInputStream 逐条目读 UTF-8 文本，
+ * 只取 .js 条目；条目名带目录前缀的取最后一段。非 zip 原样当单个 .js 文本返回。
+ * 与 ConfigManageActivity.extractMusicItems 同一套逻辑。
+ */
+internal fun extractMusicItems(fileName: String, bytes: ByteArray): List<Pair<String, String>> {
+    val isZip = fileName.endsWith(".zip", ignoreCase = true) ||
+        (bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte())
+    if (!isZip) return listOf(fileName to bytes.toString(Charsets.UTF_8))
+    val out = ArrayList<Pair<String, String>>()
+    ZipInputStream(bytes.inputStream()).use { zin ->
+        var entry = zin.nextEntry
+        while (entry != null) {
+            if (!entry.isDirectory) {
+                val entryName = entry.name.substringAfterLast('/')
+                val text = zin.readBytes().toString(Charsets.UTF_8)
+                if (entryName.lowercase().endsWith(".js") && text.isNotBlank()) {
+                    out.add(entryName to text)
+                }
+            }
+            entry = zin.nextEntry
+        }
+    }
+    return out
+}
+
 
 /**
  * 单个源的健康探测（阻塞调用，调用方放 IO 线程）：真加载一遍脚本，报告平台和音质。
@@ -932,6 +1046,9 @@ internal fun MusicSourceManagePage(
     var checking by remember { mutableStateOf(false) }
     // 源 id -> 体检结果文字
     var healthMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // 本地文件选择器：就地注册，任意宿主 Activity 都能打开（原来要求 ConfigManageActivity，
+    // 从 🎵 音乐页进音源管理时打不开）。
+    val launchMusicFiles = rememberMusicImportManyLauncher()
 
     fun toast(text: String) {
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -979,12 +1096,7 @@ internal fun MusicSourceManagePage(
 
     /** 本地文件导入：直接调系统文件选择（批量选 .js），不用中间弹窗。 */
     fun pickLocalFiles() {
-        val host = context.findActivityOrNull() as? ConfigManageActivity
-        if (host == null) {
-            Toast.makeText(context, R.string.config_pick_local_unavailable, Toast.LENGTH_SHORT).show()
-            return
-        }
-        host.launchMusicImportMany { items ->
+        launchMusicFiles { items ->
             val all = ArrayList<Pair<String, String>>()
             for ((name, text) in items) {
                 val chunks = splitScripts(text)
