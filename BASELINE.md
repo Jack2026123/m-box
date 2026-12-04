@@ -7,9 +7,19 @@
 
 | 分支 | 版本 | versionCode | 提交 | 构建 run | 状态 |
 |------|------|------------|------|----------|------|
-| main | 2.03 | 387 | `7c15428e` | 47315054202 | 已验收，2026-12-04 交付 |
+| main | 2.03 | 387 | `3f1f3f14` | 47324098381 | 已验收，2026-12-04 交付 |
 
 ## 已验收基线
+
+### v2.03（首页轮播改海报墙）
+
+- 提交：`3f1f3f14`（首页轮播改海报墙：透视倾斜、交错重叠、深色底，各分类共用同一套排布）
+- 构建：run 47324098381，SUCCEEDED
+- APK：`AVBox_v2.03_arm64-v8a.apk`，64,135,041 字节
+- SHA-256：`89dc23a1425d734c1b0442aead81f64955f9f579d224b621370a3f55ffcec222`
+- 证书：key1（同上）
+- 内容：新增 PosterWall.kt（共享海报墙组件：wallTilt/wallPoster 按位置取 rotationY -13/0/+13 度 + 奇数位下沉 12px，cameraDistance 8*密度做透视，圆角 14dp；wallBackground 深色渐变底；PosterWallPage 一页 2 排每排 3 张）；HomeCarouselLayout 的 CarouselHero 改成海报墙轮播（每页一面墙 6 张，4 秒自动切一面墙 + 圆点保留，backdrop seed 取墙面第一张海报，rec 取 12 个凑满两面墙），分区行传 posterWall=true；HomePage PartitionSection 新增 posterWall 参数（默认 false，沉浸布局不受影响），开时 Ready 行用同一套海报墙排布（深色底条、-10dp 重叠间距、wallPoster 倾斜），VodCard 点击/长按/百变控件行为不变。数据源、分类逻辑、点击跳转没动
+- 交付：2026-12-04
 
 ### v2.03（搜索提速：muse 方式 + 切 py 源秒开）
 
