@@ -46,7 +46,7 @@ class ConfigManageActivity : BaseActivity() {
     private var pendingMusicImport: ((String, String) -> Unit)? = null
 
     /** 批量导入回调：一次拿回多个文件 */
-    private var pendingMusicImportMany: ((List<Pair<String, String>>) -> Unit)? = null
+    private var pendingMusicImportMany: ((List<Triple<String, String, String>>) -> Unit)? = null
 
     private val musicImportManyLauncher =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -54,7 +54,7 @@ class ConfigManageActivity : BaseActivity() {
             pendingMusicImportMany = null
             if (uris.isNullOrEmpty() || callback == null) return@registerForActivityResult
             Thread {
-                val items = ArrayList<Pair<String, String>>()
+                val items = ArrayList<Triple<String, String, String>>()
                 val failures = ArrayList<String>()
                 for (uri in uris) {
                     runCatching {
@@ -92,7 +92,7 @@ class ConfigManageActivity : BaseActivity() {
      * 原来的 launchMusicImport 只能单选，19 个脚本要点 19 次；
      * 这个方法让用户一次框选全部。
      */
-    fun launchMusicImportMany(onResult: (List<Pair<String, String>>) -> Unit) {
+    fun launchMusicImportMany(onResult: (List<Triple<String, String, String>>) -> Unit) {
         pendingMusicImportMany = onResult
         try {
             musicImportManyLauncher.launch(
@@ -137,7 +137,7 @@ class ConfigManageActivity : BaseActivity() {
                 }
                 runOnUiThread {
                     result.fold(
-                        onSuccess = { extracted -> extracted.forEach { (name, text) -> callback(name, text) } },
+                        onSuccess = { extracted -> extracted.forEach { (name, text, _) -> callback(name, text) } },
                         onFailure = { th ->
                             LOG.e("ConfigManage-music-import", th)
                             Toast.makeText(
@@ -199,11 +199,11 @@ class ConfigManageActivity : BaseActivity() {
      * 只取 .js 条目；条目名带目录前缀的取最后一段。非 zip 原样当单个 .js 文本返回。
      * 与 AiSkillPack.extractText 同一套 zip 判定（后缀或 PK magic + ZipInputStream 逐条目读文本）。
      */
-    private fun extractMusicItems(fileName: String, bytes: ByteArray): List<Pair<String, String>> {
+    private fun extractMusicItems(fileName: String, bytes: ByteArray): List<Triple<String, String, String>> {
         val isZip = fileName.endsWith(".zip", ignoreCase = true) ||
             (bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte())
-        if (!isZip) return listOf(fileName to bytes.toString(Charsets.UTF_8))
-        val out = ArrayList<Pair<String, String>>()
+        if (!isZip) return listOf(Triple(fileName, bytes.toString(Charsets.UTF_8), fileName))
+        val out = ArrayList<Triple<String, String, String>>()
         ZipInputStream(bytes.inputStream()).use { zin ->
             var entry = zin.nextEntry
             while (entry != null) {
@@ -211,7 +211,7 @@ class ConfigManageActivity : BaseActivity() {
                     val entryName = entry.name.substringAfterLast('/')
                     val text = zin.readBytes().toString(Charsets.UTF_8)
                     if (entryName.lowercase().endsWith(".js") && text.isNotBlank()) {
-                        out.add(entryName to text)
+                        out.add(Triple(entryName, text, entryName))
                     }
                 }
                 entry = zin.nextEntry

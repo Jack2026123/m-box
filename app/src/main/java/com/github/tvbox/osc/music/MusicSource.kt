@@ -39,6 +39,11 @@ data class MusicSource(
     val enabled: Boolean = true,
     /** 脚本全文；空串表示元信息在、脚本丢了（源管理页标红提示重新导入） */
     val code: String = "",
+    /**
+     * 来源：链接导入记下载链接，订阅导入记订阅地址，本地导入记文件名。
+     * 老数据没有这个字段，读出来是空串，显示时再从脚本头 @update_url 兜底。
+     */
+    val sourceUrl: String = "",
 ) {
     val codeMissing: Boolean get() = code.isBlank()
 

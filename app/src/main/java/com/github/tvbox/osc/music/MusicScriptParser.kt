@@ -75,6 +75,29 @@ object MusicScriptParser {
         )
     }
 
+    /**
+     * 从脚本头读 `@update_url`（洛雪脚本的更新地址）。
+     *
+     * 单独一个函数：key 里带下划线，parseMeta 的"只取字母"切 key 法会把
+     * update_url 切成 update，所以不走 KEYS。
+     * 老源没有 sourceUrl 字段时，长按显示用它兜底。
+     */
+    fun parseUpdateUrl(code: String?): String {
+        if (code.isNullOrBlank()) return ""
+        val head = code.take(HEADER_SCAN_CHARS)
+        for (line in head.lineSequence()) {
+            val at = line.indexOf("@update_url", ignoreCase = true)
+            if (at < 0) continue
+            val value = line.substring(at + "@update_url".length)
+                .trim()
+                .removePrefix(":")
+                .trim()
+                .trimEnd(',', ';')
+            if (value.isNotEmpty()) return value
+        }
+        return ""
+    }
+
     private fun String.substringWhile(predicate: (Char) -> Boolean): String {
         val end = indexOfFirst { !predicate(it) }.let { if (it < 0) length else it }
         return substring(0, end)

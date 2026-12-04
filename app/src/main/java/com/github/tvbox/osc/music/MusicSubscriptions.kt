@@ -215,7 +215,11 @@ object MusicSubscriptions {
                     semaphore.withPermit {
                         val code = download(entry)
                         results[index] =
-                            if (code == null) null else MusicStore.importScript(code, entry.name)
+                            if (code == null) null else MusicStore.importScript(
+                                code,
+                                entry.name,
+                                sourceUrl = url(),
+                            )
                         val current = synchronized(lock) {
                             done += 1
                             done

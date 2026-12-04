@@ -49,6 +49,8 @@ object MusicStore {
                     kind = MusicSourceKind.of(obj.optString("kind")),
                     enabled = obj.optBoolean("enabled", true),
                     code = obj.optString("code"),
+                    // 老数据没有 sourceUrl 字段，optString 给空串，旧源照常读
+                    sourceUrl = obj.optString("sourceUrl"),
                 )
                 if (source.id.isNotEmpty()) list.add(source)
             } catch (th: Throwable) {
@@ -72,6 +74,7 @@ object MusicStore {
             obj.put("kind", source.kind.name)
             obj.put("enabled", source.enabled)
             obj.put("code", source.code)
+            obj.put("sourceUrl", source.sourceUrl)
             array.add(obj.toString())
         }
         KV.put(HawkConfig.MUSIC_SOURCE_LIST, array)
@@ -197,6 +200,8 @@ object MusicStore {
         code: String?,
         fallbackName: String = "",
         forcedKind: MusicSourceKind? = null,
+        /** 来源：链接导入传下载链接，订阅导入传订阅地址，本地导入传文件名 */
+        sourceUrl: String = "",
     ): ImportResult {
         if (code.isNullOrBlank()) return ImportResult.Invalid("脚本内容为空")
 
@@ -236,7 +241,12 @@ object MusicStore {
 
         if (existing != null) {
             if (existing.code.isBlank()) {
-                val next = sourcesFlow.value.map { if (it.id == id) it.copy(code = code) else it }
+                val next = sourcesFlow.value.map {
+                    if (it.id == id) it.copy(
+                        code = code,
+                        sourceUrl = sourceUrl.ifBlank { it.sourceUrl },
+                    ) else it
+                }
                 persist(next)
                 return ImportResult.Updated(existing.copy(code = code))
             }
@@ -267,6 +277,7 @@ object MusicStore {
             kind = kind,
             enabled = true,
             code = code,
+            sourceUrl = sourceUrl,
         )
 
         val next = sourcesFlow.value.filterNot { old -> sameName.any { it.id == old.id } } + source
@@ -302,10 +313,10 @@ object MusicStore {
 
     /** 批量导入（源管理页支持一次选多个文件时用） */
     fun importMany(
-        items: List<Pair<String, String>>,
+        items: List<Triple<String, String, String>>,
         forcedKind: MusicSourceKind? = null,
     ): List<ImportResult> =
-        items.map { (name, code) -> importScript(code, name, forcedKind) }
+        items.map { (name, code, url) -> importScript(code, name, forcedKind, url) }
 
     // ---------------------------------------------------------------- mode
 

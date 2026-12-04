@@ -427,7 +427,12 @@ object WencoreMusicBridge {
      */
     fun importMusicFreeFile(code: String, fileName: String): MfImportOutcome {
         val wencore = WencoreMfImport.buildFileSource(code, fileName)
-        val stored = MusicStore.importScript(code, fileName, MusicSourceKind.MUSIC_FREE)
+        val stored = MusicStore.importScript(
+            code,
+            fileName,
+            MusicSourceKind.MUSIC_FREE,
+            sourceUrl = fileName,
+        )
         return MfImportOutcome(wencore = wencore, stored = stored)
     }
 
@@ -438,7 +443,12 @@ object WencoreMusicBridge {
     /** 链接导入：code 是按 url 下载到的插件全文。 */
     fun importMusicFreeLink(url: String, code: String): MfImportOutcome {
         val wencore = WencoreMfImport.buildLinkSource(url, code)
-        val stored = MusicStore.importScript(code, url, MusicSourceKind.MUSIC_FREE)
+        val stored = MusicStore.importScript(
+            code,
+            url,
+            MusicSourceKind.MUSIC_FREE,
+            sourceUrl = url,
+        )
         return MfImportOutcome(wencore = wencore, stored = stored)
     }
 

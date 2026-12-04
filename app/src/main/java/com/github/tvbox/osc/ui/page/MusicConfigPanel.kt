@@ -1,6 +1,9 @@
 package com.github.tvbox.osc.ui.page
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -9,6 +12,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -283,17 +287,17 @@ fun MusicConfigPanel() {
             onPickFiles = { kind ->
                 // 批量选：19 个脚本一次框完，不用点 19 次
                 launchMusicFiles { items ->
-                    val all = ArrayList<Pair<String, String>>()
-                    for ((name, text) in items) {
-                        // 单个文件里也可能拼了好几个脚本，切开一起导
+                    val all = ArrayList<Triple<String, String, String>>()
+                    for ((name, text, fileUrl) in items) {
+                        // 单个文件里也可能拼了好几个脚本，切开一起导；来源统一记文件名
                         val chunks = splitScripts(text)
                         if (chunks.isEmpty()) {
-                            all.add(name to text)
+                            all.add(Triple(name, text, fileUrl))
                         } else if (chunks.size == 1) {
-                            all.add(name to chunks[0].second)
+                            all.add(Triple(name, chunks[0].second, fileUrl))
                         } else {
-                            chunks.forEachIndexed { i, (n, c) ->
-                                all.add((name + "#" + (i + 1)).ifBlank { n } to c)
+                            chunks.forEachIndexed { i, (n, c, _) ->
+                                all.add(Triple((name + "#" + (i + 1)).ifBlank { n }, c, fileUrl))
                             }
                         }
                     }
@@ -636,7 +640,15 @@ private fun MusicUrlImportDialog(
  * （否则缺方法的 MF 插件会被硬存成洛雪源）。
  * 文件级：MusicConfigPanel 与 MusicSourceManagePage 两处共用。
  */
-internal fun importWithLxRetry(items: List<Pair<String, String>>, kind: MusicSourceKind?): List<MusicStore.ImportResult> {
+/**
+ * 导入项 = 三元组（显示名，脚本全文，来源）。
+ *
+ * 来源：链接导入是下载链接，订阅导入是订阅地址，本地导入是文件名，
+ * 粘贴导入没有来源（空串，显示时再从 @update_url 兜底）。
+ * 旧版 Pair（名，脚本）已全部换成 Triple，见 importMany / fetchScripts /
+ * splitScripts / extractMusicItems。
+ */
+internal fun importWithLxRetry(items: List<Triple<String, String, String>>, kind: MusicSourceKind?): List<MusicStore.ImportResult> {
     val first = MusicStore.importMany(items, kind)
     if (kind != null) return first
     val failedIndices = ArrayList<Int>()
@@ -664,7 +676,7 @@ internal fun importWithLxRetry(items: List<Pair<String, String>>, kind: MusicSou
  * 并往前退到最近的空行之后，保证脚本头注释（@name/@version）跟正文在一起。
  * 只有一份时原样返回。
  */
-internal fun splitScripts(text: String): List<Pair<String, String>> {
+internal fun splitScripts(text: String): List<Triple<String, String, String>> {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return emptyList()
 
@@ -684,29 +696,29 @@ internal fun splitScripts(text: String): List<Pair<String, String>> {
     fun nameOf(chunk: String): String = MusicScriptParser.parseMeta(chunk).displayName
 
     if (markers.size <= 1) {
-        return listOf(nameOf(trimmed) to trimmed)
+        return listOf(Triple(nameOf(trimmed), trimmed, ""))
     }
 
-    val chunks = ArrayList<Pair<String, String>>(markers.size)
+    val chunks = ArrayList<Triple<String, String, String>>(markers.size)
     for (i in markers.indices) {
         val start = markers[i]
         val end = if (i + 1 < markers.size) markers[i + 1] else trimmed.length
         if (end - start < 16) continue
         val chunk = trimmed.substring(start, end).trim()
         if (chunk.isEmpty()) continue
-        chunks.add(nameOf(chunk) to chunk)
+        chunks.add(Triple(nameOf(chunk), chunk, ""))
     }
-    return chunks.ifEmpty { listOf(nameOf(trimmed) to trimmed) }
+    return chunks.ifEmpty { listOf(Triple(nameOf(trimmed), trimmed, "")) }
 }
 
 /** 阻塞下载脚本全文（调用方负责放到 IO 线程）；ConfigManagePage 的音乐导入共用 */
-internal fun fetchScripts(raw: String): List<Pair<String, String>> {
+internal fun fetchScripts(raw: String): List<Triple<String, String, String>> {
     val urls = raw.split('\n', '\r')
         .map { it.trim() }
         .filter { it.startsWith("http://") || it.startsWith("https://") }
     if (urls.isEmpty()) throw IllegalArgumentException("没有有效链接")
 
-    val results = ArrayList<Pair<String, String>>(urls.size)
+    val results = ArrayList<Triple<String, String, String>>(urls.size)
     var lastError: Throwable? = null
     for (url in urls) {
         try {
@@ -729,7 +741,8 @@ internal fun fetchScripts(raw: String): List<Pair<String, String>> {
                 val fileName = url.substringAfterLast('/').substringBefore('?').substringBefore('#')
                 val itemName = if (fileName.contains(".plugin.", ignoreCase = true)) fileName
                     else MusicScriptParser.parseMeta(body).displayName
-                results.add(itemName to body)
+                // 来源就是这个下载链接，长按音源时显示
+                results.add(Triple(itemName, body, url))
             } finally {
                 conn.disconnect()
             }
@@ -757,9 +770,9 @@ internal fun fetchScripts(raw: String): List<Pair<String, String>> {
  * MusicConfigPanel 与 ConfigManagePage 的音乐导入共用。
  */
 @Composable
-internal fun rememberMusicImportManyLauncher(): ((List<Pair<String, String>>) -> Unit) -> Unit {
+internal fun rememberMusicImportManyLauncher(): ((List<Triple<String, String, String>>) -> Unit) -> Unit {
     val context = LocalContext.current
-    var pendingResult by remember { mutableStateOf<((List<Pair<String, String>>) -> Unit)?>(null) }
+    var pendingResult by remember { mutableStateOf<((List<Triple<String, String, String>>) -> Unit)?>(null) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
@@ -767,7 +780,7 @@ internal fun rememberMusicImportManyLauncher(): ((List<Pair<String, String>>) ->
         pendingResult = null
         if (uris.isNullOrEmpty() || onResult == null) return@rememberLauncherForActivityResult
         Thread {
-            val items = ArrayList<Pair<String, String>>()
+            val items = ArrayList<Triple<String, String, String>>()
             val failures = ArrayList<String>()
             val resolver = context.contentResolver
             for (uri in uris) {
@@ -836,11 +849,11 @@ private fun queryMusicDisplayName(resolver: ContentResolver, uri: Uri): String? 
  * 只取 .js 条目；条目名带目录前缀的取最后一段。非 zip 原样当单个 .js 文本返回。
  * 与 ConfigManageActivity.extractMusicItems 同一套逻辑。
  */
-internal fun extractMusicItems(fileName: String, bytes: ByteArray): List<Pair<String, String>> {
+internal fun extractMusicItems(fileName: String, bytes: ByteArray): List<Triple<String, String, String>> {
     val isZip = fileName.endsWith(".zip", ignoreCase = true) ||
         (bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte())
-    if (!isZip) return listOf(fileName to bytes.toString(Charsets.UTF_8))
-    val out = ArrayList<Pair<String, String>>()
+    if (!isZip) return listOf(Triple(fileName, bytes.toString(Charsets.UTF_8), fileName))
+    val out = ArrayList<Triple<String, String, String>>()
     ZipInputStream(bytes.inputStream()).use { zin ->
         var entry = zin.nextEntry
         while (entry != null) {
@@ -848,7 +861,8 @@ internal fun extractMusicItems(fileName: String, bytes: ByteArray): List<Pair<St
                 val entryName = entry.name.substringAfterLast('/')
                 val text = zin.readBytes().toString(Charsets.UTF_8)
                 if (entryName.lowercase().endsWith(".js") && text.isNotBlank()) {
-                    out.add(entryName to text)
+                    // zip 里每条的来源就是条目文件名
+                    out.add(Triple(entryName, text, entryName))
                 }
             }
             entry = zin.nextEntry
@@ -936,6 +950,8 @@ internal fun MusicSourceManagePage(
     var subOpen by remember { mutableStateOf(false) }
     var urlOpen by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
+    // 长按的源：不为空时弹“源位置”对话框
+    var urlTarget by remember { mutableStateOf<MusicSource?>(null) }
     // 源 id -> 体检结果文字
     var healthMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     // 本地文件选择器：就地注册，任意宿主 Activity 都能打开（原来要求 ConfigManageActivity，
@@ -989,16 +1005,16 @@ internal fun MusicSourceManagePage(
     /** 本地文件导入：直接调系统文件选择（批量选 .js），不用中间弹窗。 */
     fun pickLocalFiles() {
         launchMusicFiles { items ->
-            val all = ArrayList<Pair<String, String>>()
-            for ((name, text) in items) {
+            val all = ArrayList<Triple<String, String, String>>()
+            for ((name, text, fileUrl) in items) {
                 val chunks = splitScripts(text)
                 if (chunks.isEmpty()) {
-                    all.add(name to text)
+                    all.add(Triple(name, text, fileUrl))
                 } else if (chunks.size == 1) {
-                    all.add(name to chunks[0].second)
+                    all.add(Triple(name, chunks[0].second, fileUrl))
                 } else {
-                    chunks.forEachIndexed { i, (n, c) ->
-                        all.add((name + "#" + (i + 1)).ifBlank { n } to c)
+                    chunks.forEachIndexed { i, (n, c, _) ->
+                        all.add(Triple((name + "#" + (i + 1)).ifBlank { n }, c, fileUrl))
                     }
                 }
             }
@@ -1076,6 +1092,7 @@ internal fun MusicSourceManagePage(
                             MusicStore.remove(src.id)
                             toast("已删除")
                         },
+                        onLongClick = { urlTarget = src },
                     )
                 }
             }
@@ -1110,6 +1127,42 @@ internal fun MusicSourceManagePage(
             },
         )
     }
+
+    // 长按音源弹“源位置”：标题是源名，内容一行来源，复制 / 取消
+    if (urlTarget != null) {
+        val src = urlTarget!!
+        val display = sourceUrlDisplay(src)
+        AlertDialog(
+            onDismissRequest = { urlTarget = null },
+            title = { Text(src.name) },
+            text = { Text("源位置：" + display) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText(src.name, display))
+                    toast("已复制")
+                    urlTarget = null
+                }) { Text("复制") }
+            },
+            dismissButton = {
+                TextButton(onClick = { urlTarget = null }) { Text("取消") }
+            },
+        )
+    }
+}
+
+/**
+ * 长按音源时显示的来源。
+ *
+ * 优先用导入时记的 sourceUrl（链接 / 订阅地址 / 文件名）；
+ * 老源没有这个字段时，从脚本头 @update_url 兜底；再没有就显示“未知来源”，
+ * 不留空、不崩。
+ */
+private fun sourceUrlDisplay(src: MusicSource): String {
+    if (src.sourceUrl.isNotBlank()) return src.sourceUrl
+    val update = MusicScriptParser.parseUpdateUrl(src.code)
+    if (update.isNotBlank()) return update
+    return "未知来源"
 }
 
 /** 导入入口一行：图标 + 标题 + 副标题，整行可点。 */
@@ -1380,9 +1433,12 @@ private fun InstalledSourceRow(
     enabled: Boolean,
     onToggle: () -> Unit,
     onDelete: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     androidx.compose.material3.Card(
-        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = {}, onLongClick = onLongClick),
     ) {
         androidx.compose.foundation.layout.Row(
             modifier = androidx.compose.ui.Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
