@@ -141,6 +141,22 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
         }
     }
 
+    fun launchLocalConfigPicker(onPicked: (api: String) -> Unit) {
+        try {
+            startLocalConfig(localConfigLauncher) { api -> onPicked(api) }
+        } catch (th: Throwable) {
+            LOG.e("ConfigManage", th)
+            Toast.makeText(
+                context,
+                context.getString(
+                    R.string.config_pick_local_launch_failed,
+                    th.message ?: th.javaClass.simpleName,
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
     /** 本地配置文件导入：先查“所有文件访问”授权，再打开系统文件选择（就地注册，不要求特定宿主）。 */
     fun pickLocalConfigFile(onPicked: (api: String) -> Unit) {
         val activity = context.findActivityOrNull()
@@ -171,22 +187,6 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
             return
         }
         launchLocalConfigPicker(onPicked)
-    }
-
-    fun launchLocalConfigPicker(onPicked: (api: String) -> Unit) {
-        try {
-            startLocalConfig(localConfigLauncher) { api -> onPicked(api) }
-        } catch (th: Throwable) {
-            LOG.e("ConfigManage", th)
-            Toast.makeText(
-                context,
-                context.getString(
-                    R.string.config_pick_local_launch_failed,
-                    th.message ?: th.javaClass.simpleName,
-                ),
-                Toast.LENGTH_LONG,
-            ).show()
-        }
     }
 
     // 音乐导入结果汇报：逐字复用 MusicConfigPanel.report 的口径
