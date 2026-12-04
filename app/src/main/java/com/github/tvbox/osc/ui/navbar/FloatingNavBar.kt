@@ -56,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
-import com.github.tvbox.osc.R
 import com.github.tvbox.osc.ui.theme.LiquidGlassConfig
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -612,8 +611,7 @@ private fun NavTabItem(
         Icon(
             painter = painterResource(tab.iconRes),
             contentDescription = null,
-            // 鸭子是位图：tint 会把它染成单色，必须用 Unspecified 原色显示。
-            tint = if (tab.iconRes == R.drawable.ic_music_duck) Color.Unspecified else iconColor,
+            tint = iconColor,
             modifier = Modifier.size(24.dp)
         )
         if (selected) {
