@@ -797,11 +797,11 @@ internal fun PartitionSection(
                 }
                 if (posterWall) {
                     // 海报墙行：去掉大黑框（深色底条），海报直接排在页面底色上，
-                    // 只留透视倾斜和交错下沉；间距改成 4.dp 正间隙，不再重叠，
-                    // 相邻海报不再盖住彼此的画面、标题和集数标签。
+                    // 只留透视倾斜和交错下沉；间距 0，不重叠，海报一个是一个，
+                    // 前一张不盖后一张，标题和集数标签都不被盖住。
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
                         content = rowContent,
                     )
                 } else {

@@ -1,7 +1,6 @@
 package com.github.tvbox.osc.ui.page
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,29 +33,22 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.util.lerp
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.Image
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.ui.activity.PartitionListActivity
 import com.github.tvbox.osc.ui.components.HomeBackdrop
 import com.github.tvbox.osc.ui.components.ImagePalette
-import com.github.tvbox.osc.ui.components.PosterSize
-import com.github.tvbox.osc.ui.components.VodPoster
 import com.github.tvbox.osc.ui.theme.ControlThemeStore
-import com.github.tvbox.osc.ui.theme.EffectsState
 import com.github.tvbox.osc.util.LOG
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.absoluteValue
 
 /**
  * 1.93 轮播（封面流）：顶部一排竖版海报，中间一张大，两边露出小半张
@@ -95,7 +85,8 @@ fun HomeCarouselLayout(
         orderedIds.mapNotNull { byId[it] }
     }
 
-    val carouselVideos = rec.videos.take(8)
+    // 海报墙：一页 2 排共 6 张，取 12 个凑满两面墙。
+    val carouselVideos = rec.videos.take(12)
     // 2.01：左右都让侧边栏（之前分类胶囊、分区标题都只认左边，侧边栏换到右边就压上去了）。
     val navStart = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
     val navEnd = contentPadding.calculateEndPadding(LocalLayoutDirection.current)
@@ -169,7 +160,7 @@ fun HomeCarouselLayout(
                     onOpenAll = { PartitionListActivity.startForPartition(context, p.sort) },
                     onRetry = { vm.retryPartition(p) },
                     modifier = Modifier.padding(start = navStart, end = navEnd),
-                    // 海报墙：每分类行用倾斜重叠排布（顶部轮播已恢复原样，不再走海报墙）。
+                    // 海报墙：每分类行与轮播顶部共用同一套倾斜重叠排布。
                     posterWall = true,
                 )
             }
@@ -186,18 +177,20 @@ private fun CarouselHero(
     onCardClick: (Movie.Video) -> Unit,
     onBackdropSeed: (Int?) -> Unit,
 ) {
-    val count = videos.size
-    val pagerState = rememberPagerState(pageCount = { count })
+    // 海报墙轮播：一页一面墙（2 排共 6 张），4 秒切一面墙，可左右滑。
+    val walls = remember(videos) { videos.chunked(6) }
+    val pageCount = walls.size.coerceAtLeast(1)
+    val pagerState = rememberPagerState(pageCount = { pageCount })
     val scope = rememberCoroutineScope()
 
     // 1.99 轮播跟海报变色（HeroSpotlight 同款）：当前页定下来就取 seed，
-    // 有缓存直接推，没缓存等海报图加载好再推；邻页预加载只缓存，不抢。
+    // 有缓存直接推，没缓存等海报图加载好再推；取墙面第一张海报的 seed。
     var settledPage by remember { mutableStateOf(0) }
     var pendingPic by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { settledPage = it }
     }
-    val settledPic = if (count > 0) videos.getOrNull(settledPage % count)?.pic else null
+    val settledPic = walls.getOrNull(settledPage)?.firstOrNull()?.pic
     LaunchedEffect(settledPage) {
         if (settledPic.isNullOrEmpty()) return@LaunchedEffect
         if (HomeBackdrop.has(settledPic)) {
@@ -207,12 +200,24 @@ private fun CarouselHero(
         }
     }
 
-    // 自动轮播：4 秒切一张；用户正在滑的时候不抢。
-    LaunchedEffect(pagerState, count) {
+    // 自动轮播：4 秒切一面墙；用户正在滑的时候不抢。
+    LaunchedEffect(pagerState, pageCount) {
         while (true) {
             delay(4000)
-            if (count > 1 && !pagerState.isScrollInProgress) {
-                pagerState.animateScrollToPage((pagerState.currentPage + 1) % count)
+            if (pageCount > 1 && !pagerState.isScrollInProgress) {
+                pagerState.animateScrollToPage((pagerState.currentPage + 1) % pageCount)
+            }
+        }
+    }
+
+    val onPosterImage: (Movie.Video, Image) -> Unit = { video, image ->
+        val pic = video.pic
+        if (!HomeBackdrop.has(pic)) {
+            scope.launch {
+                val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
+                HomeBackdrop.put(pic, seed)
+                LOG.i("carousel-backdrop seed=${seed ?: -1} pic=${pic.orEmpty().takeLast(24)}")
+                if (pic == pendingPic) onBackdropSeed(seed)
             }
         }
     }
@@ -220,87 +225,18 @@ private fun CarouselHero(
     Column(modifier = Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = 72.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp),
             pageSpacing = 12.dp,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
-            val video = videos[page % count]
-            // 封面流：离中心越远越小、越淡，中间一张大，两边露出小半张。
-            val pageOffset =
-                ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
-            val scale = lerp(1f, 0.82f, pageOffset.coerceIn(0f, 1f))
-            val alpha = lerp(1f, 0.65f, pageOffset.coerceIn(0f, 1f))
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        this.alpha = alpha
-                    }
-                    .fillMaxWidth()
-                    .aspectRatio(EffectsState.config.posterAspectRatio)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onCardClick(video) },
-            ) {
-                VodPoster(
-                    name = video.name,
-                    pic = video.pic,
-                    modifier = Modifier.fillMaxSize(),
-                    size = PosterSize.LARGE,
-                    year = video.year,
-                    sourceKey = video.sourceKey,
-                    tmdbCacheOnly = true,
-                    altName = video.en,
-                    onImage = { image ->
-                        val pic = video.pic
-                        if (!HomeBackdrop.has(pic)) {
-                            scope.launch {
-                                val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
-                                HomeBackdrop.put(pic, seed)
-                                LOG.i("carousel-backdrop seed=${seed ?: -1} pic=${pic.orEmpty().takeLast(24)}")
-                                if (pic == pendingPic) onBackdropSeed(seed)
-                            }
-                        }
-                    },
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.55f),
-                                ),
-                            ),
-                        ),
-                )
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = video.name ?: "",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (video.year > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = video.year.toString(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.8f),
-                        )
-                    }
-                }
-            }
+            PosterWallPage(
+                videos = walls.getOrNull(page).orEmpty(),
+                onCardClick = onCardClick,
+                onPosterImage = onPosterImage,
+            )
         }
         // 圆点：居中，当前页是拉长的彩色胶囊。
-        if (count > 1) {
+        if (pageCount > 1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -308,7 +244,7 @@ private fun CarouselHero(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                repeat(count) { i ->
+                repeat(pageCount) { i ->
                     Box(
                         modifier = Modifier
                             .size(
@@ -321,7 +257,7 @@ private fun CarouselHero(
                                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
                             ),
                     )
-                    if (i < count - 1) Spacer(modifier = Modifier.width(6.dp))
+                    if (i < pageCount - 1) Spacer(modifier = Modifier.width(6.dp))
                 }
             }
         }
