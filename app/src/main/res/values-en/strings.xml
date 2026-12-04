@@ -233,6 +233,7 @@
     <string name="music_queue">Queue</string>
     <string name="music_song_index">Track %1$d</string>
     <string name="tab_home">Home</string>
+    <string name="tab_music">Music</string>
     <string name="tab_records">Records</string>
     <string name="tab_following">Following</string>
     <string name="tab_mine">Me</string>

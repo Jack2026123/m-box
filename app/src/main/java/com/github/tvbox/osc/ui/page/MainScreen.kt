@@ -132,6 +132,8 @@ object ReadingShelfStatusBar {
 
 private enum class AppTab(@StringRes val labelRes: Int, @DrawableRes val icon: Int) {
     HOME(R.string.tab_home, R.drawable.ic_tab_home),
+    // 音乐：底部导航 🎵（用户 2026-12-04 定）：第 2 位，点一下进音乐页，占 pager 页。
+    MUSIC(R.string.tab_music, R.drawable.ic_config_music),
     // 1.85：底部导航加阅读（WenCore 同款）：点 📖 直接进 Legado 书架，不占
     // pager 页（pagerTabs 把它过滤掉），选中态永远不落在它身上。
     // 1.87：网页源排在阅读后面（第 3 位），记录挪到网页源后面。
@@ -146,6 +148,7 @@ private enum class AppTab(@StringRes val labelRes: Int, @DrawableRes val icon: I
 /** 底部导航键（与 ControlThemeStore.DEFAULT_HOME_NAV_KEYS 一一对应）。3.73：追剧槽位换成网页 tab，键仍用 "following"，存过的导航顺序/隐藏态继续对得上这个槽位。 */
 private fun navKey(tab: AppTab): String = when (tab) {
     AppTab.HOME -> "home"
+    AppTab.MUSIC -> "music"
     AppTab.NOVEL -> "novel"
     AppTab.RECORDS -> "records"
     AppTab.WEB -> "following"
@@ -224,8 +227,8 @@ private fun BootErrorDialog(msg: String) {
 private fun MainContent() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 1.85：阅读不占 pager 页（WenCore 同款 pagerTabs）：pager 只翻 4 个真页面，
-    // 底部栏照常显示 5 个（含阅读），点阅读直接起 Legado。
+    // 1.85：阅读不占 pager 页（WenCore 同款 pagerTabs）：pager 只翻 5 个真页面，
+    // 底部栏照常显示 6 个（含阅读），点阅读直接起 Legado。
     val pagerTabs = AppTab.entries.filter { it != AppTab.NOVEL }
     val pagerState = rememberPagerState(pageCount = { pagerTabs.size })
     val homeViewModel: HomeViewModel = viewModel()
@@ -626,16 +629,10 @@ private fun MainContent() {
                         )
                         CompositionLocalProvider(LocalLifecycleOwner provides pageLifecycleOwner) {
                             when (pagerTabs[page]) {
-                                AppTab.HOME -> {
-                                    val musicActive by
-                                        com.github.tvbox.osc.music.MusicStore.activeSourceId
-                                            .collectAsState()
-                                    if (musicActive.isNotEmpty()) {
-                                        MusicHomePage(pageContentPadding)
-                                    } else {
-                                        HomePage(homeViewModel, pageContentPadding)
-                                    }
-                                }
+                                // 音乐有了自己的 🎵 tab：首页固定是视频首页，不再按
+                                // 活动音源切音乐页；音乐页只走 MUSIC tab。
+                                AppTab.HOME -> HomePage(homeViewModel, pageContentPadding)
+                                AppTab.MUSIC -> MusicHomePage(pageContentPadding)
                                 AppTab.NOVEL -> Unit // 1.85：阅读不占 pager 页，永远走不到这。
                                 AppTab.RECORDS -> RecordsPage(contentPadding = pageContentPadding)
                                 AppTab.WEB -> WebTabRedirect(

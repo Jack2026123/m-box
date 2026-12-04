@@ -233,6 +233,7 @@
     <string name="music_queue">播放队列</string>
     <string name="music_song_index">第 %1$d 首</string>
     <string name="tab_home">首页</string>
+    <string name="tab_music">音乐</string>
     <string name="tab_records">记录</string>
     <string name="tab_following">追剧</string>
     <string name="tab_web">网页</string>
