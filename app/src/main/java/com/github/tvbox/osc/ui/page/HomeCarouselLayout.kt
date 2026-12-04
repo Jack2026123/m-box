@@ -67,10 +67,12 @@ import kotlin.math.absoluteValue
  * （离中心越远越小、越淡），自动 4 秒切一张，可左右滑，圆点居中，
  * 当前页是拉长的彩色胶囊；下面按分类分多区，每区一行前 6 部，
  * 点「全部」进该分类的完整列表。
- * 影廊模式（posterWall = true）共用同一套页面骨架：顶部与分类行
- * 都改成海报墙（透视倾斜、零重叠、海报下面带影片信息），其余不动。
- * 折叠模式（posterWall = true + foldWall = true）：同一套骨架，顶部与分类行
- * 都改成折叠海报墙（横向三折叠，折角 ±28°，折数 = 列数，三张贴紧成一组）。
+ * 影廊模式（posterWall = true）：分类行做海报墙（透视倾斜、零重叠、
+ * 海报下面带影片信息），其余不动；顶部轮播固定 1 列 cover-flow
+ * （一页一张海报、左右自动翻），不跟列数走。
+ * 折叠模式（posterWall = true + foldWall = true）：分类行做折叠海报墙
+ * （横向三折叠，折角 ±28°，折数 = 列数，三张贴紧成一组）；顶部轮播
+ * 同样固定 1 列 cover-flow，1 列时是单张海报对折。
  */
 @Composable
 fun HomeCarouselLayout(
@@ -106,10 +108,11 @@ fun HomeCarouselLayout(
         orderedIds.mapNotNull { byId[it] }
     }
 
-    // 海报墙模式一页 2 排共 2*列数 张，取两面墙（4*列数 个）凑满；轮播模式取 8 张封面流。
-    // 影廊 1 列一页一张大海报，取 4 张凑 4 页，左右自动翻。
+    // 顶上轮播固定 1 列 cover-flow（影廊/折叠都一样）：一页一张海报，
+    // 4 秒自动翻，不跟列数走；列数只控制下面的分类行和列表页。
+    // 固定取 8 张（和轮播模式一样），凑 8 页。
     val wallColumns by HomeSettings.wallColumnsFlow.collectAsStateWithLifecycle()
-    val carouselVideos = rec.videos.take(if (posterWall) 4 * wallColumns else 8)
+    val carouselVideos = rec.videos.take(8)
     // 2.01：左右都让侧边栏（之前分类胶囊、分区标题都只认左边，侧边栏换到右边就压上去了）。
     val navStart = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
     val navEnd = contentPadding.calculateEndPadding(LocalLayoutDirection.current)
@@ -131,7 +134,6 @@ fun HomeCarouselLayout(
                             onCardClick = onCardClick,
                             onBackdropSeed = onBackdropSeed,
                             fold = foldWall,
-                            columns = wallColumns,
                         )
                     } else {
                         CarouselHero(
@@ -363,12 +365,13 @@ private fun CarouselWallHero(
     onCardClick: (Movie.Video) -> Unit,
     onBackdropSeed: (Int?) -> Unit,
     fold: Boolean = false,
-    columns: Int = 3,
 ) {
-    // 海报墙轮播：一页一面墙（2 排共 2*列数 张），4 秒切一面墙，可左右滑。
-    // 折叠模式：同一面墙按折叠海报墙排（横向三折叠、贴紧成组）。
-    // 影廊 1 列：一页一张大海报（不要上下两排），左右自动翻。
-    val wallSize = if (!fold && columns == 1) 1 else 2 * columns.coerceIn(1, 4)
+    // 顶上轮播固定 1 列 cover-flow：影廊和折叠都一样，一页一张海报，
+    // 4 秒切一张，可左右滑，不跟列数走；列数只控制分类行和列表页。
+    // 折叠 1 列：单张海报对折（见 PosterWallPage）；影廊 1 列：普通单张
+    // 海报 cover-flow。竖向收紧：内容边距 96dp（比轮播的 72dp 更大，
+    // 海报更小、占地更少），圆点上下留白收小。
+    val wallSize = 1
     val walls = remember(videos, wallSize) { videos.chunked(wallSize) }
     val pageCount = walls.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(pageCount = { pageCount })
@@ -413,22 +416,20 @@ private fun CarouselWallHero(
         }
     }
 
-    // 影廊 1 列：轮播那种 cover-flow（中间一张、两边露出小海报），
-    // 内容边距 72dp，跟轮播 CarouselHero 一样；其他列数/折叠还是 20dp。
-    val singleGallery = !fold && columns == 1
+    // cover-flow（中间一张、两边露出小海报）：离中心越远越小、越淡
+    // （和轮播 CarouselHero 同款缩放/淡出）；内容边距 96dp，比轮播的
+    // 72dp 更大，海报更小、竖向占地更少。
     Column(modifier = Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = if (singleGallery) 72.dp else 20.dp),
+            contentPadding = PaddingValues(horizontal = 96.dp),
             pageSpacing = 12.dp,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
-            // cover-flow：离中心越远越小、越淡（和轮播 CarouselHero 同款）；
-            // 只在影廊 1 列用，其他列数/折叠不缩放。
             val pageOffset =
                 ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
-            val coverScale = if (singleGallery) lerp(1f, 0.82f, pageOffset.coerceIn(0f, 1f)) else 1f
-            val coverAlpha = if (singleGallery) lerp(1f, 0.65f, pageOffset.coerceIn(0f, 1f)) else 1f
+            val coverScale = lerp(1f, 0.82f, pageOffset.coerceIn(0f, 1f))
+            val coverAlpha = lerp(1f, 0.65f, pageOffset.coerceIn(0f, 1f))
             Box(
                 modifier = Modifier.graphicsLayer {
                     scaleX = coverScale
@@ -440,7 +441,7 @@ private fun CarouselWallHero(
                     videos = walls.getOrNull(page).orEmpty(),
                     onCardClick = onCardClick,
                     onPosterImage = onPosterImage,
-                    columns = columns,
+                    columns = 1,
                     fold = fold,
                     pageIndex = page,
                 )
@@ -451,7 +452,7 @@ private fun CarouselWallHero(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 4.dp),
+                    .padding(top = 8.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {

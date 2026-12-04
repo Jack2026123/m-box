@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -90,10 +89,8 @@ import com.github.tvbox.osc.ui.page.foldGridPoster
 import com.github.tvbox.osc.ui.page.openVodCardOrDetail
 import com.github.tvbox.osc.ui.page.shouldPrefetchNextPage
 import com.github.tvbox.osc.ui.page.wallCameraDistance
-import com.github.tvbox.osc.ui.page.BOOK_SPINE_GAP
+import com.github.tvbox.osc.ui.page.FoldedSinglePoster
 import com.github.tvbox.osc.ui.page.SINGLE_COLUMN_WIDTH_FRACTION
-import com.github.tvbox.osc.ui.page.bookLeftPage
-import com.github.tvbox.osc.ui.page.bookRightPage
 import com.github.tvbox.osc.ui.page.singleColumnPoster
 import com.github.tvbox.osc.ui.page.singleColumnTilt
 import com.github.tvbox.osc.ui.page.wallPoster
@@ -397,33 +394,23 @@ private fun VideoGrid(
         modifier = Modifier.fillMaxSize(),
     ) {
         if (isFold && gridColumns == 1) {
-            // 书（折叠 1 列）：竖向一本一本排开，每本左右两页各一张海报，
-            // 中间书脊（两页之间的缝 + 折面）；书页微折 ±12°，书脊朝前、
-            // 书页向后微曲，海报内容、标题和集数看得清。
-            // 这里是滚动列表、没有自动翻页（自动翻页在轮播顶部）。
-            val pairs = videos.chunked(2)
-            itemsIndexed(
-                pairs,
-                key = { i, pair -> "${i}_${pair.firstOrNull()?.id}_${pair.firstOrNull()?.name}" },
-            ) { _, pair ->
-                Row(
+            // 折叠 1 列：单张海报对折——一张海报在中间对折（左右两半
+            // 在折痕处折出 ±20°，像一张折起来的卡片）；自动翻页在轮播
+            // 顶部，这里是竖向滚动的列表、没有自动翻页。
+            // 海报宽度收一半居中（和影廊 1 列列表一样），别满宽，
+            // 不然一张竖向占大半屏、一屏只能看一张。
+            itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { _, video ->
+                Box(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(BOOK_SPINE_GAP),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    pair.forEachIndexed { i, video ->
-                        VodCard(
-                            video = video,
-                            onClick = { onCardClick(video) },
-                            onLongClick = { onCardLongClick(video) },
-                            style = VodCardStyle.Stacked,
-                            modifier = Modifier.weight(1f).let {
-                                if (i == 0) it.bookLeftPage(cameraDistance)
-                                else it.bookRightPage(cameraDistance)
-                            },
-                        )
-                    }
-                    // 只有一张（最后一本单张）：右页留空，像书的空白页。
-                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                    FoldedSinglePoster(
+                        video = video,
+                        onCardClick = { onCardClick(video) },
+                        onCardLongClick = { onCardLongClick(video) },
+                        cameraDistance = cameraDistance,
+                        modifier = Modifier.fillMaxWidth(SINGLE_COLUMN_WIDTH_FRACTION),
+                    )
                 }
             }
         } else {
