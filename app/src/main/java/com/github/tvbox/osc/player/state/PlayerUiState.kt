@@ -208,16 +208,15 @@ class DanmuSearchSheetState(
  * 识图搜片结果弹窗。onSearch 由 delegate 实现：截当前帧、压成 JPEG、调
  * ImageSearchApi.search，结果走 SearchCallback 回来（后台线程，弹窗自己
  * post 回主线程，仿 DanmuSearchSheet 的 DanmakuApi 回调套路）。
- * onPlayCode 由 delegate 实现：拿编号去找片播（先当前源、再别的源），
- * done 在主线程回调（true=已打开详情播、false=都没搜到）。
  * 1.94 二合一：onReverseSearch 同样截当前帧，调 ReverseImageApi.search
  * 找图出处（IQDB + SauceNAO），结果走 ReverseImageApi.SearchCallback。
+ * 点编号/缩略图跳正常搜索（jumpToSearch），不再直接找片播——2026-12-04 修
+ * “点番号不搜索”：之前点编号竖屏是直接播、横屏是复制，都不进搜索。
  */
 class ImageSearchSheetState(
     val title: String,
     val positionText: String,
     val onSearch: (ImageSearchApi.SearchCallback) -> Unit,
-    val onPlayCode: ((String, (Boolean) -> Unit) -> Unit)? = null,
     // 3.63：找源名先搜当前源（正在看的那个源最可能有），delegate 建 sheet 时填。
     val currentSourceKey: String? = null,
     val onReverseSearch: (ReverseImageApi.SearchCallback) -> Unit,

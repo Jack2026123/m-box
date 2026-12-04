@@ -4,8 +4,6 @@ import com.github.tvbox.osc.util.FloatLog
 import com.github.tvbox.osc.player.FongmiKernelPlayer
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -16,13 +14,11 @@ import com.github.tvbox.osc.player.AppPlayerView
 import com.github.tvbox.osc.player.PlayerCodecStats
 import com.github.tvbox.osc.player.PlayerHelper
 import com.github.tvbox.osc.player.imagesearch.ImageSearchApi
-import com.github.tvbox.osc.player.imagesearch.ImageSearchPlay
 import com.github.tvbox.osc.player.imagesearch.ReverseImageApi
 import com.github.tvbox.osc.player.state.ImageSearchSheetState
 import com.github.tvbox.osc.player.state.LockVisibility
 import com.github.tvbox.osc.player.state.PlayerActions
 import com.github.tvbox.osc.player.state.SelectDialogState
-import com.github.tvbox.osc.ui.page.openVodCardOrDetail
 import com.github.tvbox.osc.util.LOG
 import com.github.tvbox.osc.util.PlayerUtils
 import org.json.JSONException
@@ -377,25 +373,6 @@ internal class PlayerActionsDelegate(private val host: VideoPlayerController) : 
             title = state.title,
             positionText = positionText,
             currentSourceKey = state.sessionVod?.sourceKey,
-            onPlayCode = { code, done ->
-                val mainHandler = Handler(Looper.getMainLooper())
-                ImageSearchPlay.playFirst(code, state.sessionVod?.sourceKey) { video, sourcesEmpty ->
-                    mainHandler.post {
-                        if (video != null) {
-                            state.imageSearchSheet = null
-                            try {
-                                host.context.openVodCardOrDetail(video)
-                            } catch (e: Throwable) {
-                                LOG.e("avscan", e)
-                            }
-                            done(true)
-                        } else {
-                            Toast.makeText(host.context, if (sourcesEmpty) "源还没加载出来，退出重进一次" else "都没搜到这个编号", Toast.LENGTH_SHORT).show()
-                            done(false)
-                        }
-                    }
-                }
-            },
             // 1.94 二合一：截帧只写一次，找片 / 找图出处共用。TextureView 主线程
             // 直接拿图；SurfaceView（默认）主线程拿不到，后台线程再调一次走
             // PixelCopy；都拿不到报“截不到当前帧”。压图照抄 py：长边 1024、

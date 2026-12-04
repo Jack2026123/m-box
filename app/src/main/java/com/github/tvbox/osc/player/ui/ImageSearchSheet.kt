@@ -45,24 +45,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.fongmi.android.tv.utils.Util
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.player.imagesearch.ImageSearchApi
 import com.github.tvbox.osc.player.imagesearch.ImageSearchPlay
 import com.github.tvbox.osc.player.imagesearch.ReverseImageApi
 import com.github.tvbox.osc.player.state.ImageSearchSheetState
+import com.github.tvbox.osc.ui.page.jumpToSearch
 
 /**
  * 识图搜片结果弹窗，仿 DanmuSearchSheet：PlayerDialog + SheetPanel，
  * 回调式 API + mainHandler 回主线程 + LaunchedEffect 自动搜。
  * 只显示 py 的分档（>=85 可信 / >=70 参考 / 其余碰运气），低分不写成搜到。
- * 点编号复制编号；缩略图不走 Coil（Coil 3 没有 per-request 请求头），照 py 的
+ * 点编号/缩略图跳正常搜索（jumpToSearch，番号当关键字，全源搜，结果页里
+ * 点片再播）——2026-12-04 修：之前竖屏点编号是直接找片播、搜不到只弹
+ * Toast，横屏点编号是复制编号，点完都不进搜索（用户报“点番号不搜索”）。
+ * 缩略图不走 Coil（Coil 3 没有 per-request 请求头），照 py 的
  * fetch_thumb 走 OkHttp 内存直取（带 UA/Referer、进程内缓存 240 条、不落盘）。
- * 3.65：缩略图也能点——跟编号钮一个行为，竖屏点缩略图找片播，横屏点缩略图
- * 复制编号（之前缩略图点不动，用户点它以为不播）。
  * 竖屏（用户 2026-11-19 14:26 定）：结果面板不悬在中间，贴在播放器下面、
- * 盖住线路/选集/换源那片区域（播放器上面照常播）；点一条结果就直接播
- * （先当前源、再别的源，delegate 里做），横屏点编号仍是复制。
+ * 盖住线路/选集/换源那片区域（播放器上面照常播）。
  */
 @Composable
 fun ImageSearchSheet(sheet: ImageSearchSheetState, onDismiss: () -> Unit) {
@@ -72,7 +72,6 @@ fun ImageSearchSheet(sheet: ImageSearchSheetState, onDismiss: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var elapsedMs by remember { mutableStateOf(0L) }
-    var playingCode by remember { mutableStateOf<String?>(null) }
     // 1.94 二合一：找片 / 找图出处 切换；找图的结果和报错单独存。
     var mode by remember { mutableStateOf(ReverseImageApi.ImageSearchMode.VIDEO) }
     var revResults by remember { mutableStateOf<List<ReverseImageApi.ReverseMatch>?>(null) }
@@ -138,13 +137,6 @@ fun ImageSearchSheet(sheet: ImageSearchSheetState, onDismiss: () -> Unit) {
     // 1.94：切模式就重搜一次（同一帧，截两次结果一样）。
     LaunchedEffect(mode) { search() }
 
-    val onPlayClick: (String) -> Unit = { code ->
-        if (playingCode == null) {
-            playingCode = code
-            sheet.onPlayCode?.invoke(code) { playingCode = null }
-        }
-    }
-
     PlayerDialog(onDismiss = onDismiss) {
         if (isPortrait) {
             // 竖屏：面板贴底，盖住播放器下面的线路/选集/换源区（播放器占 26%，面板占 74%）。
@@ -163,14 +155,11 @@ fun ImageSearchSheet(sheet: ImageSearchSheetState, onDismiss: () -> Unit) {
                     Column {
                         ImageSearchPanelContent(
                             sheet = sheet,
-                            isPortrait = true,
                             loading = loading,
                             error = error,
                             results = results,
                             elapsedMs = elapsedMs,
-                            playingCode = playingCode,
                             sourceNames = sourceNames,
-                            onPlayClick = onPlayClick,
                             onRetry = search,
                             mode = mode,
                             onModeChange = { mode = it },
@@ -187,14 +176,11 @@ fun ImageSearchSheet(sheet: ImageSearchSheetState, onDismiss: () -> Unit) {
             ) {
                 ImageSearchPanelContent(
                     sheet = sheet,
-                    isPortrait = false,
                     loading = loading,
                     error = error,
                     results = results,
                     elapsedMs = elapsedMs,
-                    playingCode = playingCode,
                     sourceNames = sourceNames,
-                    onPlayClick = onPlayClick,
                     onRetry = search,
                     mode = mode,
                     onModeChange = { mode = it },
@@ -209,20 +195,19 @@ fun ImageSearchSheet(sheet: ImageSearchSheetState, onDismiss: () -> Unit) {
 @Composable
 private fun ColumnScope.ImageSearchPanelContent(
     sheet: ImageSearchSheetState,
-    isPortrait: Boolean,
     loading: Boolean,
     error: String?,
     results: List<ImageSearchApi.VideoResult>?,
     elapsedMs: Long,
-    playingCode: String?,
     sourceNames: Map<String, String>,
-    onPlayClick: (String) -> Unit,
     onRetry: () -> Unit,
     mode: ReverseImageApi.ImageSearchMode,
     onModeChange: (ReverseImageApi.ImageSearchMode) -> Unit,
     revResults: List<ReverseImageApi.ReverseMatch>?,
     revError: String?,
 ) {
+    // 点编号/缩略图跳正常搜索要 Context（jumpToSearch 是 Context 扩展）。
+    val context = LocalContext.current
     Spacer(Modifier.height(playerDim(R.dimen.vs_30)))
     SheetTitle(if (mode == ReverseImageApi.ImageSearchMode.VIDEO) "识图搜片" else "找图出处")
     Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
@@ -325,21 +310,12 @@ private fun ColumnScope.ImageSearchPanelContent(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     SheetButton(
                                         text = video.code,
-                                        onClick = {
-                                            if (isPortrait && sheet.onPlayCode != null) {
-                                                onPlayClick(video.code)
-                                            } else {
-                                                Util.copy(video.code)
-                                            }
-                                        },
+                                        // 点编号跳正常搜索：番号当关键字，全源搜，结果页里点片再播。
+                                        onClick = { context.jumpToSearch(video.code) },
                                     )
                                     Spacer(Modifier.width(playerDim(R.dimen.vs_10)))
                                     Text(
-                                        text = if (playingCode == video.code) {
-                                            "正在找片…"
-                                        } else {
-                                            ImageSearchApi.tierText(video.tier) + " " + video.sim + " 分"
-                                        },
+                                        text = ImageSearchApi.tierText(video.tier) + " " + video.sim + " 分",
                                         color = when (video.tier) {
                                             ImageSearchApi.Tier.HIGH -> MaterialTheme.colorScheme.primary
                                             ImageSearchApi.Tier.MID -> MaterialTheme.colorScheme.tertiary
@@ -358,11 +334,8 @@ private fun ColumnScope.ImageSearchPanelContent(
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier.clickable {
-                                                if (isPortrait && sheet.onPlayCode != null) {
-                                                    onPlayClick(video.code)
-                                                } else {
-                                                    Util.copy(video.code)
-                                                }
+                                                // 跟编号钮一个行为：点缩略图也跳正常搜索。
+                                                context.jumpToSearch(video.code)
                                             },
                                         ) {
                                             ThumbImage(frame.thumb)
