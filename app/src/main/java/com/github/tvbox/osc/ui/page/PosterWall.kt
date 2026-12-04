@@ -201,9 +201,9 @@ fun Modifier.bookRightPage(cameraDistance: Float): Modifier {
  * 立体感比影廊更强。
  * 1 列：折叠是一本书——一页一本，左页右页各一张海报，中间书脊，
  * 自动翻页靠轮播 4 秒一切（就是翻页），用户左右滑手动翻页；
- * 影廊是一页一张大海报（内容宽的一半、居中、轻微倾斜 ±14° 按页交替），
- * 像轮播中间那张主海报，左右自动翻（4 秒翻一张），也能手动左右滑着翻，
- * 不要上下两排大海报竖着排。
+ * 影廊是一页一张海报（轮播那种 cover-flow：中间一张、两边露出小海报，
+ * 轻微倾斜 ±14° 按页交替），左右自动翻（4 秒翻一张），也能手动左右滑着翻，
+ * 不要上下两排大海报竖着排；海报不用特意放大，按轮播的尺寸来。
  */
 @Composable
 fun PosterWallPage(
@@ -256,14 +256,14 @@ fun PosterWallPage(
                     if (spread.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             } else {
-                // 影廊 1 列：一页一张大海报，像轮播中间那张主海报——
-                // 大、突出、有主角感；左右自动翻（4 秒翻一张，轮播的
+                // 影廊 1 列：一页一张海报，轮播那种 cover-flow——中间一张、
+                // 两边露出小海报（ pager 内容边距 72dp + 离中心越远越小越淡，
+                // 见 CarouselWallHero）；左右自动翻（4 秒翻一张，轮播的
                 // 自动切就是翻页），也能手动左右滑着翻，不要上下两排
-                // 大海报竖着排。宽度收一半居中，别做成满宽大海报；
+                // 大海报竖着排。海报不用特意放大，按轮播的尺寸来；
                 // 倾斜方向按页交替（-14°/+14°），保留 3D 感。
                 val video = videos.firstOrNull()
                 if (video != null) {
-                    val singleWidth = (maxWidth - 32.dp) * SINGLE_COLUMN_WIDTH_FRACTION
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -274,7 +274,7 @@ fun PosterWallPage(
                             video = video,
                             onClick = { onCardClick(video) },
                             onLongClick = { onCardLongClick(video) },
-                            modifier = Modifier.width(singleWidth)
+                            modifier = Modifier.fillMaxWidth()
                                 .singleColumnPoster(singleColumnTilt(pageIndex), cameraDistance),
                             style = VodCardStyle.Stacked,
                             onPosterImage = onPosterImage?.let { handler ->

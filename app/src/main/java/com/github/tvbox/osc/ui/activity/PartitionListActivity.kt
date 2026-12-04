@@ -50,6 +50,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -99,6 +101,7 @@ import com.github.tvbox.osc.ui.page.wallRowMetrics
 import com.github.tvbox.osc.ui.theme.AVBoxTheme
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import kotlin.math.absoluteValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -533,13 +536,27 @@ private fun GallerySingleColumnPager(
     ) {
         HorizontalPager(
             state = pagerState,
+            // 轮播那种 cover-flow：内容边距 72dp，中间一张、两边露出小海报。
+            contentPadding = PaddingValues(horizontal = 72.dp),
+            pageSpacing = 12.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
         ) { page ->
             val video = videos.getOrNull(page) ?: return@HorizontalPager
+            // cover-flow：离中心越远越小、越淡（和轮播 CarouselHero 同款）。
+            val pageOffset =
+                ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
+            val coverScale = lerp(1f, 0.82f, pageOffset.coerceIn(0f, 1f))
+            val coverAlpha = lerp(1f, 0.65f, pageOffset.coerceIn(0f, 1f))
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = coverScale
+                        scaleY = coverScale
+                        alpha = coverAlpha
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 VodCard(
@@ -547,7 +564,7 @@ private fun GallerySingleColumnPager(
                     onClick = { onCardClick(video) },
                     onLongClick = { onCardLongClick(video) },
                     style = VodCardStyle.Stacked,
-                    modifier = Modifier.fillMaxWidth(SINGLE_COLUMN_WIDTH_FRACTION)
+                    modifier = Modifier.fillMaxWidth()
                         .singleColumnPoster(singleColumnTilt(page), cameraDistance),
                 )
             }

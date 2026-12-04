@@ -413,21 +413,38 @@ private fun CarouselWallHero(
         }
     }
 
+    // 影廊 1 列：轮播那种 cover-flow（中间一张、两边露出小海报），
+    // 内容边距 72dp，跟轮播 CarouselHero 一样；其他列数/折叠还是 20dp。
+    val singleGallery = !fold && columns == 1
     Column(modifier = Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = if (singleGallery) 72.dp else 20.dp),
             pageSpacing = 12.dp,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
-            PosterWallPage(
-                videos = walls.getOrNull(page).orEmpty(),
-                onCardClick = onCardClick,
-                onPosterImage = onPosterImage,
-                columns = columns,
-                fold = fold,
-                pageIndex = page,
-            )
+            // cover-flow：离中心越远越小、越淡（和轮播 CarouselHero 同款）；
+            // 只在影廊 1 列用，其他列数/折叠不缩放。
+            val pageOffset =
+                ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
+            val coverScale = if (singleGallery) lerp(1f, 0.82f, pageOffset.coerceIn(0f, 1f)) else 1f
+            val coverAlpha = if (singleGallery) lerp(1f, 0.65f, pageOffset.coerceIn(0f, 1f)) else 1f
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    scaleX = coverScale
+                    scaleY = coverScale
+                    alpha = coverAlpha
+                },
+            ) {
+                PosterWallPage(
+                    videos = walls.getOrNull(page).orEmpty(),
+                    onCardClick = onCardClick,
+                    onPosterImage = onPosterImage,
+                    columns = columns,
+                    fold = fold,
+                    pageIndex = page,
+                )
+            }
         }
         // 圆点：居中，当前页是拉长的彩色胶囊。
         if (pageCount > 1) {
