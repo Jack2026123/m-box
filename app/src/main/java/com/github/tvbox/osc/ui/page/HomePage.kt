@@ -796,19 +796,14 @@ internal fun PartitionSection(
                     }
                 }
                 if (posterWall) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp)
-                            .wallBackground()
-                            .padding(vertical = 14.dp),
-                    ) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy((-10).dp),
-                            content = rowContent,
-                        )
-                    }
+                    // 海报墙行：去掉大黑框（深色底条），海报直接排在页面底色上，
+                    // 只留透视倾斜和交错下沉；间距改成 4.dp 正间隙，不再重叠，
+                    // 相邻海报不再盖住彼此的画面、标题和集数标签。
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        content = rowContent,
+                    )
                 } else {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
