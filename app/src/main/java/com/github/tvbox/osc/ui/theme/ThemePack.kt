@@ -249,6 +249,7 @@ object ThemePackStore {
             "vertical" -> HomeSettings.HomeLayout.Vertical
             "simple" -> HomeSettings.HomeLayout.Simple
             "carousel" -> HomeSettings.HomeLayout.Carousel
+            "gallery" -> HomeSettings.HomeLayout.Gallery
             else -> null
         }
     }

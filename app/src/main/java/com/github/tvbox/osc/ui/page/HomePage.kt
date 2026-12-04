@@ -252,7 +252,7 @@ fun HomePage(
     val darkTheme = AppThemeState.isDark(isSystemInDarkTheme())
     val backdropContainer by animateColorAsState(
         targetValue = backdropSeed
-            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal || homeLayout == HomeSettings.HomeLayout.Carousel }
+            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal || homeLayout == HomeSettings.HomeLayout.Carousel || homeLayout == HomeSettings.HomeLayout.Gallery }
             ?.let { Color(HomeBackdrop.surfaceOf(it, darkTheme)) }
             ?: MaterialTheme.colorScheme.surfaceContainer,
         animationSpec = tween(200),
@@ -570,6 +570,19 @@ fun HomePage(
                         // 1.99 轮播跟海报变色（沉浸同款）：当前页海报取 seed → backdropSeed，
                         // backdropContainer 直接当页面底色。
                         onBackdropSeed = { argb -> backdropSeed = argb },
+                    )
+                }
+                // 影廊：与轮播同一套页面骨架，顶部与分类行都做海报墙。
+                HomeSettings.HomeLayout.Gallery -> {
+                    HomeCarouselLayout(
+                        vm = vm,
+                        topPadding = topPad,
+                        contentPadding = contentPadding,
+                        onCardClick = { video -> handleCardClick(vm, video, context) },
+                        onCardLongClick = { video -> vodMenu.show(video) },
+                        onShowCatsSheet = { showCatsSheet = true },
+                        onBackdropSeed = { argb -> backdropSeed = argb },
+                        posterWall = true,
                     )
                 }
             }

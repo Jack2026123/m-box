@@ -269,8 +269,10 @@ private fun PartitionListScreen(mode: String, title: String, sortJson: String?, 
     if (filterOpen) {
         vm.sort?.let { sort ->
             // 2.00：分类筛选就改轮播和普通（新弹层，普通那样）；沉浸和简约走旧弹层，不变。
+            // 影廊与轮播同款（新弹层）。
             val layout = HomeSettings.current()
-            if (layout == HomeSettings.HomeLayout.Vertical || layout == HomeSettings.HomeLayout.Carousel) {
+            if (layout == HomeSettings.HomeLayout.Vertical || layout == HomeSettings.HomeLayout.Carousel ||
+                layout == HomeSettings.HomeLayout.Gallery) {
                 FilterSheet(
                     sort = sort,
                     onDismiss = { filterOpen = false },

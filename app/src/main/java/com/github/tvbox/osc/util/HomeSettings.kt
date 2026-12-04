@@ -14,6 +14,8 @@ internal const val VALUE_LAYOUT_SIMPLE = "simple"
 
 internal const val VALUE_LAYOUT_CAROUSEL = "carousel"
 
+internal const val VALUE_LAYOUT_GALLERY = "gallery"
+
 
 internal fun resolveHomeLayoutVertical(stored: String?, smallestWidthDp: Int): Boolean = when (stored) {
     VALUE_LAYOUT_HORIZONTAL -> false
@@ -23,14 +25,15 @@ internal fun resolveHomeLayoutVertical(stored: String?, smallestWidthDp: Int): B
 
 object HomeSettings {
 
-    enum class HomeLayout { Horizontal, Vertical, Simple, Carousel }
+    enum class HomeLayout { Horizontal, Vertical, Simple, Carousel, Gallery }
 
     /** 网格类布局（普通/简约）：分区按需加载、只刷新当前分区，与沉浸区分。 */
     fun isGridLayout(layout: HomeLayout): Boolean = layout != HomeLayout.Horizontal
 
-    /** 1.92：需要加载全部分区的布局（沉浸/轮播）：首页要显示所有分类。 */
+    /** 1.92：需要加载全部分区的布局（沉浸/轮播/影廊）：首页要显示所有分类。 */
     fun loadsAllPartitions(layout: HomeLayout): Boolean =
-        layout == HomeLayout.Horizontal || layout == HomeLayout.Carousel
+        layout == HomeLayout.Horizontal || layout == HomeLayout.Carousel ||
+            layout == HomeLayout.Gallery
 
     // 3.14：首页界面选择整套已删（HomeInterface / home_interface / setInterface
     // 连同立体 Toast 一起拿掉）。界面就是主题：首页一律经典 Grid；立体三维主题
@@ -50,6 +53,7 @@ object HomeSettings {
         VALUE_LAYOUT_VERTICAL -> HomeLayout.Vertical
         VALUE_LAYOUT_SIMPLE -> HomeLayout.Simple
         VALUE_LAYOUT_CAROUSEL -> HomeLayout.Carousel
+        VALUE_LAYOUT_GALLERY -> HomeLayout.Gallery
         else -> defaultLayout
     }
 
@@ -61,6 +65,7 @@ object HomeSettings {
                 HomeLayout.Vertical -> VALUE_LAYOUT_VERTICAL
                 HomeLayout.Simple -> VALUE_LAYOUT_SIMPLE
                 HomeLayout.Carousel -> VALUE_LAYOUT_CAROUSEL
+                HomeLayout.Gallery -> VALUE_LAYOUT_GALLERY
             },
         )
         mutableLayout.value = layout
