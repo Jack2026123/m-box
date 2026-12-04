@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -678,6 +679,8 @@ internal fun PartitionSection(
     onRetry: (() -> Unit)? = null,
     cardWidth: Dp = 110.dp,
     modifier: Modifier = Modifier,
+    // 海报墙：轮播布局的每分类行与轮播顶部共用同一套倾斜重叠排布。
+    posterWall: Boolean = false,
 ) {
     Column(modifier = modifier.padding(vertical = 8.dp)) {
         Row(
@@ -756,38 +759,62 @@ internal fun PartitionSection(
                 }
             }
 
-            HomeViewModel.PartitionState.Ready -> LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                itemsIndexed(videos) { index, video ->
-                    // 3.07 百变控件：海报卡只套表面外观（kind=POSTER，id=内容 id，
-                    // 无 id 时用位置兜底 poster_pos_，覆盖可能串位已注明）；
-                    // 长按不接——VodCard 长按已有功能（开卡片菜单），劫持会破坏功能，故只做外观。
-                    val posterId = video.id?.takeIf { it.isNotEmpty() }?.let { posterElementId(it) }
-                        ?: posterElementIdByPosition(index)
-                    // 3.07 第二阶段 C-edit：隐藏后不渲染（设置页可恢复）。
-                    // 3.07 第二阶段 C-edit（海报裁标题）：表面 modifier 改套到
-                    // PressableCard 层（VodCard.posterSurfaceModifier），多边形 /
-                    // 心形只裁海报图，下方标题字不再被裁（见 VodCard.kt）。
-                    if (!ControlThemeStore.isElementHidden(posterId)) {
-                        VodCard(
-                            video = video,
-                            onClick = { onCardClick(video) },
-                            onLongClick = { onCardLongClick(video) },
-                            modifier = Modifier.width(cardWidth),
-                            posterSurfaceModifier = controlSurfaceModifier(posterId, ControlElementKind.POSTER),
-                            // 3.08：该海报由百变控件接管（原浮雕按双开关决定画不画，见 VodCard）。
-                            controlThemeManaged = true,
-                            // 3.10：标题字长按出小编辑框（与表面 modifier 同一个 id）；
-                            // 海报图长按仍是海报菜单，不动。
-                            posterElementId = posterId,
-                            style = VodCardStyle.Stacked,
-                        )
+            HomeViewModel.PartitionState.Ready -> {
+                // 海报墙行与轮播顶部共用同一套排布：透视倾斜、交错重叠、深色底。
+                val cameraDistance = wallCameraDistance()
+                val rowContent: LazyListScope.() -> Unit = {
+                    itemsIndexed(videos) { index, video ->
+                        // 3.07 百变控件：海报卡只套表面外观（kind=POSTER，id=内容 id，
+                        // 无 id 时用位置兜底 poster_pos_，覆盖可能串位已注明）；
+                        // 长按不接——VodCard 长按已有功能（开卡片菜单），劫持会破坏功能，故只做外观。
+                        val posterId = video.id?.takeIf { it.isNotEmpty() }?.let { posterElementId(it) }
+                            ?: posterElementIdByPosition(index)
+                        // 3.07 第二阶段 C-edit：隐藏后不渲染（设置页可恢复）。
+                        // 3.07 第二阶段 C-edit（海报裁标题）：表面 modifier 改套到
+                        // PressableCard 层（VodCard.posterSurfaceModifier），多边形 /
+                        // 心形只裁海报图，下方标题字不再被裁（见 VodCard.kt）。
+                        if (!ControlThemeStore.isElementHidden(posterId)) {
+                            VodCard(
+                                video = video,
+                                onClick = { onCardClick(video) },
+                                onLongClick = { onCardLongClick(video) },
+                                modifier = Modifier.width(cardWidth).let {
+                                    if (posterWall) it.wallPoster(index, cameraDistance) else it
+                                },
+                                posterSurfaceModifier = controlSurfaceModifier(posterId, ControlElementKind.POSTER),
+                                // 3.08：该海报由百变控件接管（原浮雕按双开关决定画不画，见 VodCard）。
+                                controlThemeManaged = true,
+                                // 3.10：标题字长按出小编辑框（与表面 modifier 同一个 id）；
+                                // 海报图长按仍是海报菜单，不动。
+                                posterElementId = posterId,
+                                style = VodCardStyle.Stacked,
+                            )
+                        }
+                    }
+                    item(key = "more_$title") {
+                        LaunchedEffect(videos.size) { onLoadMore() }
                     }
                 }
-                item(key = "more_$title") {
-                    LaunchedEffect(videos.size) { onLoadMore() }
+                if (posterWall) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp)
+                            .wallBackground()
+                            .padding(vertical = 14.dp),
+                    ) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy((-10).dp),
+                            content = rowContent,
+                        )
+                    }
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        content = rowContent,
+                    )
                 }
             }
         }
