@@ -44,6 +44,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -67,10 +68,46 @@ object AiTaskBoard {
     fun log(line: String) {
         synchronized(statusLines) {
             statusLines.add(line)
-            if (statusLines.size > 200) statusLines.removeAt(0)
+            if (statusLines.size > 200) {
+                statusLines.removeAt(0)
+                if (streamIndex >= 0) streamIndex--
+            }
         }
         postChanged()
         postStatus()
+    }
+
+    // 流式输出：模型边写边显示，任务板上只占一行（内容截断显示），不刷屏。
+    // streamIndex 指向当前正在写的那一行；写完后归 -1。
+    private var streamIndex: Int = -1
+
+    fun streamBegin(firstLine: String) {
+        synchronized(statusLines) {
+            statusLines.add(firstLine)
+            if (statusLines.size > 200) statusLines.removeAt(0)
+            streamIndex = statusLines.size - 1
+        }
+        postChanged()
+        postStatus()
+    }
+
+    fun streamUpdate(line: String) {
+        synchronized(statusLines) {
+            if (streamIndex in statusLines.indices) {
+                statusLines[streamIndex] = line
+            } else {
+                statusLines.add(line)
+                if (statusLines.size > 200) statusLines.removeAt(0)
+                streamIndex = statusLines.size - 1
+            }
+        }
+        postChanged()
+        postStatus()
+    }
+
+    fun streamEnd(line: String) {
+        streamUpdate(line)
+        synchronized(statusLines) { streamIndex = -1 }
     }
 
     fun setActive(title: String?) {
@@ -2409,11 +2446,28 @@ suspend fun reconSite(siteUrl: String): String {
 
 /** 2.38 多轮对话：Agent 循环用；单轮 callChat 转调这里，请求形态不变。 */
 /** 3.68：去 private 供 B/C 共用（模型调用只此一份，不许在别处复制）。 */
+/** 流式：先走 stream:true，模型边写边在任务板上显示（聊天式一问一答）；
+ *  流式失败或模型不支持 stream 时退回非流式整段取，返回的仍是完整文本。 */
 fun callChatHistory(systemPrompt: String, history: List<Pair<String, String>>, skillPrefix: String = ""): String {
+    val client = OkHttpClient.Builder()
+        .connectTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .build()
+    try {
+        return callChatStream(client, buildChatRequest(systemPrompt, history, skillPrefix, true))
+    } catch (e: Throwable) {
+        AiTaskBoard.log("流式失败，改整段取：" + (e.message ?: e.javaClass.simpleName))
+        return callChatOnce(client, buildChatRequest(systemPrompt, history, skillPrefix, false))
+    }
+}
+
+/** 组装一次模型请求；stream=true 走 SSE 流式，false 走整段返回。 */
+private fun buildChatRequest(systemPrompt: String, history: List<Pair<String, String>>, skillPrefix: String, stream: Boolean): Request {
     val body = JSONObject()
     body.put("model", AiConfig.getModel())
     body.put("temperature", 0)
-    body.put("stream", false)
+    body.put("stream", stream)
     val messages = JSONArray()
     val system = JSONObject()
     system.put("role", "system")
@@ -2426,49 +2480,96 @@ fun callChatHistory(systemPrompt: String, history: List<Pair<String, String>>, s
         messages.put(m)
     }
     body.put("messages", messages)
-    val request = Request.Builder()
+    return Request.Builder()
         .url(AiConfig.chatUrl())
         .addHeader("Authorization", "Bearer " + AiConfig.getApiKey())
         .addHeader("Content-Type", "application/json")
         .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
         .build()
-    val client = OkHttpClient.Builder()
-        .connectTimeout(120, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .build()
-    val stopHeartbeat = java.util.concurrent.atomic.AtomicBoolean(false)
-    val heartbeat = Thread {
-        var seconds = 0
-        while (!stopHeartbeat.get()) {
-            try {
-                Thread.sleep(1000)
-            } catch (ignored: InterruptedException) {
-                break
-            }
-            if (stopHeartbeat.get()) break
-            seconds++
-            AiTaskBoard.log("等待模型响应… " + seconds + "s")
-        }
-    }
-    heartbeat.isDaemon = true
-    heartbeat.start()
+}
+
+/** 流式取模型回复：SSE 一块一块读，内容边到边显示在任务板上；返回拼好的完整文本。 */
+private fun callChatStream(client: OkHttpClient, request: Request): String {
+    val content = StringBuilder()
+    val thinking = StringBuilder()
+    AiTaskBoard.streamBegin("模型在写…")
+    var lastShown = 0L
     try {
         client.newCall(request).execute().use { response ->
-            val text = response.body?.string() ?: ""
-            if (!response.isSuccessful) throw IllegalStateException("模型接口 HTTP " + response.code + "：" + text.take(200))
-            val json = JSONObject(text)
-            val choices = json.optJSONArray("choices") ?: throw IllegalStateException("模型返回里没有 choices")
-            if (choices.length() == 0) throw IllegalStateException("模型返回 choices 为空")
-            val content = choices.getJSONObject(0).optJSONObject("message")?.optString("content", "") ?: ""
-            if (content.isBlank()) throw IllegalStateException("模型返回内容为空")
-            return content
+            if (!response.isSuccessful) {
+                val err = response.body?.string().orEmpty()
+                throw IllegalStateException("模型接口 HTTP " + response.code + "：" + err.take(200))
+            }
+            val stream = response.body?.byteStream()
+                ?: throw IllegalStateException("模型返回体为空")
+            val reader = BufferedReader(java.io.InputStreamReader(stream, Charsets.UTF_8))
+            while (true) {
+                val raw = reader.readLine() ?: break
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith(":")) continue
+                if (!line.startsWith("data:")) continue
+                val payload = line.removePrefix("data:").trim()
+                if (payload == "[DONE]") break
+                val delta = try {
+                    JSONObject(payload).optJSONArray("choices")
+                        ?.optJSONObject(0)?.optJSONObject("delta")
+                } catch (ignored: Throwable) {
+                    null
+                } ?: continue
+                val piece = delta.optString("content", "")
+                if (piece.isNotEmpty()) content.append(piece)
+                val think = delta.optString("reasoning_content", "")
+                if (think.isNotEmpty()) thinking.append(think)
+                // 节流：最多每 400ms 刷新一次任务板，避免主线程刷屏。
+                val now = System.currentTimeMillis()
+                if (now - lastShown >= 400) {
+                    lastShown = now
+                    AiTaskBoard.streamUpdate(streamPreview(content, thinking))
+                }
+            }
         }
-    } finally {
-        stopHeartbeat.set(true)
-        heartbeat.interrupt()
+    } catch (e: Throwable) {
+        AiTaskBoard.streamEnd("模型在写…（中断，已收 " + content.length + " 字，改整段取）")
+        throw e
+    }
+    if (content.isBlank()) {
+        AiTaskBoard.streamEnd("模型在写…（未收到内容，改整段取）")
+        throw IllegalStateException("模型返回内容为空")
+    }
+    AiTaskBoard.streamEnd(streamDoneLine(content))
+    return content.toString()
+}
+
+/** 非流式整段取：流式失败时的兜底，形态与原来一致。 */
+private fun callChatOnce(client: OkHttpClient, request: Request): String {
+    client.newCall(request).execute().use { response ->
+        val text = response.body?.string() ?: ""
+        if (!response.isSuccessful) throw IllegalStateException("模型接口 HTTP " + response.code + "：" + text.take(200))
+        val json = JSONObject(text)
+        val choices = json.optJSONArray("choices") ?: throw IllegalStateException("模型返回里没有 choices")
+        if (choices.length() == 0) throw IllegalStateException("模型返回 choices 为空")
+        val content = choices.getJSONObject(0).optJSONObject("message")?.optString("content", "") ?: ""
+        if (content.isBlank()) throw IllegalStateException("模型返回内容为空")
+        return content
     }
 }
+
+/** 流式显示用：只取前 500 字，超了加“……”，完整内容仍在返回文本里。
+ *  正文没到时先显示思考过程，让用户看到模型在想什么。 */
+private fun streamPreview(content: StringBuilder, thinking: StringBuilder): String {
+    val shown = if (content.isNotEmpty()) content.toString() else "思考：" + thinking.toString()
+    val cut = shown.take(500)
+    return "模型在写…
+" + cut + if (shown.length > 500) "……" else ""
+}
+
+/** 流式收尾行：字数 + 前 500 字，完整内容仍在返回文本里。 */
+private fun streamDoneLine(content: StringBuilder): String {
+    val cut = content.toString().take(500)
+    return "模型回复（共 " + content.length + " 字）
+" + cut + if (content.length > 500) "……" else ""
+}
+
 
 private fun callChat(systemPrompt: String, userPrompt: String, skillPrefix: String = ""): String {
     return callChatHistory(systemPrompt, listOf("user" to userPrompt), skillPrefix)
