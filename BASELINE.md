@@ -7,9 +7,20 @@
 
 | 分支 | 版本 | versionCode | 提交 | 构建 run | 状态 |
 |------|------|------------|------|----------|------|
-| main | 2.03 | 387 | `3e347242` | 47264256424（attempt 2） | 已验收，2026-12-04 交付 |
+| main | 2.03 | 387 | `aed667d4` | 47266615620 | 已验收，2026-12-04 交付 |
 
 ## 已验收基线
+
+### v2.03（本地文件导入修复）
+
+- 提交：`aed667d4`（本地文件导入不再要求 ConfigManageActivity：就地注册文件选择器，🎵 音乐页也能打开）
+- 构建：run 47266615620，SUCCEEDED
+- APK：`AVBox_v2.03_arm64-v8a.apk`，64,077,641 字节
+- SHA-256：`26148c0a13efa373d6f68f7698bc303a92f61fb71d8a972081826d86d8a48a73`
+- 证书：key1（同上）
+- 内容：本地文件导入就地 rememberLauncherForActivityResult 注册选择器（OpenMultipleDocuments，一次多选、zip 拆 .js、单文件多脚本 splitScripts 切开），不再要求宿主是 ConfigManageActivity；配置管理页的本地配置文件导入同理；含歌词逐字标签修复（3e347242）
+- 交付：2026-12-04
+
 
 ### v2.03（歌词逐字标签修复）
 
