@@ -7,9 +7,19 @@
 
 | 分支 | 版本 | versionCode | 提交 | 构建 run | 状态 |
 |------|------|------------|------|----------|------|
-| main | 2.03 | 387 | `3f1f3f14` | 47324098381 | 已验收，2026-12-04 交付 |
+| main | 2.03 | 387 | `da45b9d4` | 47326792297 | 已验收，2026-12-04 交付 |
 
 ## 已验收基线
+
+### v2.03（撤回鸭子图标：底部导航音乐项恢复 🎵，海报墙保留）
+
+- 提交：`da45b9d4`（撤回：底部导航音乐项恢复 🎵（撤掉弹吉他小黄鸭图标 2b35250b），海报墙保留）
+- 构建：run 47326792297，SUCCEEDED
+- APK：`AVBox_v2.03_arm64-v8a.apk`，64,077,641 字节
+- SHA-256：`ea78f806638bdacb50a0af1ada6f602e30670b25c6cace9042ad66980d5770ad`
+- 证书：key1（同上）
+- 内容：Mike 2026-12-04 ~19:28 CST 说“音乐不改了”——🎵 保持原样，不换鸭子、不换音符图。撤回 2b35250b：FloatingNavBar.kt 与 MainScreen.kt 恢复成鸭子之前的样子（MUSIC 项用回 R.drawable.ic_config_music，FloatingNavBar 的 ic_music_duck tint 特判删掉），删掉 ic_music_duck.png；APK 里已无任何 ic_music_duck 引用。海报墙（PosterWall.kt、HomeCarouselLayout.kt、HomePage.kt）一动不动
+- 交付：2026-12-04
 
 ### v2.03（首页轮播改海报墙）
 
