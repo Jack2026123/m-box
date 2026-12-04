@@ -2559,15 +2559,13 @@ private fun callChatOnce(client: OkHttpClient, request: Request): String {
 private fun streamPreview(content: StringBuilder, thinking: StringBuilder): String {
     val shown = if (content.isNotEmpty()) content.toString() else "思考：" + thinking.toString()
     val cut = shown.take(500)
-    return "模型在写…
-" + cut + if (shown.length > 500) "……" else ""
+    return "模型在写…\n" + cut + if (shown.length > 500) "……" else ""
 }
 
 /** 流式收尾行：字数 + 前 500 字，完整内容仍在返回文本里。 */
 private fun streamDoneLine(content: StringBuilder): String {
     val cut = content.toString().take(500)
-    return "模型回复（共 " + content.length + " 字）
-" + cut + if (content.length > 500) "……" else ""
+    return "模型回复（共 " + content.length + " 字）\n" + cut + if (content.length > 500) "……" else ""
 }
 
 
