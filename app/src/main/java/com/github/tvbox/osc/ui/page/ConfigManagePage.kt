@@ -49,6 +49,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +67,9 @@ import com.github.tvbox.osc.R
 import com.github.tvbox.osc.player.ui.findActivityOrNull
 import com.github.tvbox.osc.reading.ReadingStore
 import com.github.tvbox.osc.util.LOG
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.music.MusicStore
 import com.github.tvbox.osc.ui.activity.ConfigManageActivity
@@ -112,6 +116,7 @@ private fun badgeText(name: String, url: String, emptyText: String): String = wh
 @Composable
 fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // 音乐导入结果汇报：逐字复用 MusicConfigPanel.report 的口径
     // （新增 / 补全 / 已存在 / 失败），只把面板内局部 toast 改成直接 Toast。
     fun reportMusicImport(results: List<MusicStore.ImportResult>) {
@@ -620,6 +625,24 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
             onPaste = { text, kind ->
                 musicAddOpen = false
                 reportMusicImport(importWithLxRetry(splitScripts(text), kind))
+            },
+            // 链接导入与音乐源页同一条路：下载全文后走自动识别。
+            onFetchUrl = { raw, kind ->
+                musicAddOpen = false
+                scope.launch {
+                    val result = runCatching { withContext(Dispatchers.IO) { fetchScripts(raw) } }
+                    result.fold(
+                        onSuccess = { items -> reportMusicImport(importWithLxRetry(items, kind)) },
+                        onFailure = { th ->
+                            LOG.e("music-import-url-failed: " + th.message)
+                            Toast.makeText(
+                                context,
+                                "下载失败：" + (th.message ?: th.javaClass.simpleName),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    )
+                }
             },
         )
     }

@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.fongmi.android.tv.music.MusicFreeImport
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.music.MusicScriptParser
 import com.github.tvbox.osc.music.MusicFreeScriptProbe
@@ -66,7 +67,8 @@ import java.net.URL
  * 音乐源管理（P1）。
  *
  * 三个动作：
- *  1. 导入洛雪脚本 —— 本地文件 / 粘贴内容 / 链接
+ *  1. 导入音源脚本（洛雪 / MusicFree 自动识别）—— 本地文件 / 粘贴内容 / 链接
+ *     （唯一的导入入口；链接与粘贴 MF 插件都从这里走，不再单列入口）
  *  2. 启用停用、删除
  *  3. 点一行 = 激活该源 → 退出配置页即进音乐界面
  *
@@ -84,11 +86,8 @@ fun MusicConfigPanel() {
     val activeId by MusicStore.activeSourceId.collectAsState()
 
     var addOpen by remember { mutableStateOf(false) }
-    var urlOpen by remember { mutableStateOf(false) }
     var confirmClearOpen by remember { mutableStateOf(false) }
     var subOpen by remember { mutableStateOf(false) }
-    // wencore 接线：MusicFree 插件粘贴导入 + 首选音质
-    var mfPasteOpen by remember { mutableStateOf(false) }
     var qualityPrefOpen by remember { mutableStateOf(false) }
     var qualityPref by remember { mutableStateOf(WencoreMusicBridge.preferredQuality) }
     // MusicFree 插件数量提到顶层：订阅入口要用，原来它定义在 item lambda 内部
@@ -176,7 +175,7 @@ fun MusicConfigPanel() {
                         )
                         Text(
                             text = if (sources.isEmpty()) {
-                                "还没有音源，点这里导入洛雪脚本"
+                                "还没有音源，点这里导入音源脚本"
                             } else {
                                 "共 ${sources.size} 个 · 可用 $enabledCount 个"
                             },
@@ -224,22 +223,6 @@ fun MusicConfigPanel() {
                         "默认关闭。开启后才能加载 MusicFree 插件（洛雪不受影响）"
                     },
                 )
-                SettingsRow(
-                    title = "从链接导入",
-                    subtitle = "支持洛雪脚本的直链（.js）",
-                    enabled = !busy,
-                    valueText = if (busy) "导入中…" else "链接",
-                    onClick = { urlOpen = true },
-                )
-                // wencore 接线：粘贴 MusicFree 插件代码，走 MusicFreeImport 校验后入库
-                SettingsRow(
-                    title = "导入 MusicFree 插件",
-                    subtitle = "粘贴 .js 插件代码（缺 getMediaSource/search 会直接报原因）",
-                    enabled = !busy,
-                    valueText = "粘贴",
-                    onClick = { mfPasteOpen = true },
-                )
-                // wencore 接线：全局首选音质，播放时按 MusicQuality 的 rank 选档
                 SettingsRow(
                     title = "首选音质",
                     subtitle = "播放时优先取这档，没有就按等级就近往下退",
@@ -366,14 +349,7 @@ fun MusicConfigPanel() {
                 addOpen = false
                 report(importWithLxRetry(splitScripts(text), kind))
             },
-        )
-    }
-
-    if (urlOpen) {
-        MusicUrlImportDialog(
-            onDismiss = { urlOpen = false },
-            onSubmit = { raw, kind ->
-                urlOpen = false
+            onFetchUrl = { raw, kind ->
                 busy = true
                 scope.launch {
                     val result = runCatching { withContext(Dispatchers.IO) { fetchScripts(raw) } }
@@ -414,24 +390,6 @@ fun MusicConfigPanel() {
         )
     }
 
-    if (mfPasteOpen) {
-        MusicFreePasteDialog(
-            onDismiss = { mfPasteOpen = false },
-            onSubmit = { code ->
-                mfPasteOpen = false
-                val outcome = runCatching {
-                    WencoreMusicBridge.importMusicFreeText(code, "粘贴导入.js")
-                }
-                outcome.fold(
-                    onSuccess = { report(listOf(it.stored)) },
-                    onFailure = { th ->
-                        LOG.e("music-import-mf-failed: " + th.message)
-                        toast("导入失败：" + (th.message ?: th.javaClass.simpleName))
-                    },
-                )
-            },
-        )
-    }
     if (qualityPrefOpen) {
         MusicQualityPrefDialog(
             current = qualityPref,
@@ -614,8 +572,10 @@ internal fun MusicImportDialog(
     onDismiss: () -> Unit,
     onPickFiles: (MusicSourceKind?) -> Unit,
     onPaste: (String, MusicSourceKind?) -> Unit,
+    onFetchUrl: (String, MusicSourceKind?) -> Unit,
 ) {
     var pasteOpen by remember { mutableStateOf(false) }
+    var urlOpen by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf<MusicSourceKind?>(null) }
 
@@ -659,6 +619,18 @@ internal fun MusicImportDialog(
         return
     }
 
+    // 链接导入：下载到的全文同样走自动识别（onFetchUrl 内 importWithLxRetry）。
+    if (urlOpen) {
+        MusicUrlImportDialog(
+            onDismiss = { urlOpen = false },
+            onSubmit = { raw, urlKind ->
+                urlOpen = false
+                onFetchUrl(raw, urlKind)
+            },
+        )
+        return
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -673,6 +645,10 @@ internal fun MusicImportDialog(
                     onClick = { onPickFiles(kind) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("选择本地 .js 文件") }
+                FilledTonalButton(
+                    onClick = { urlOpen = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("从链接导入") }
                 FilledTonalButton(
                     onClick = { pasteOpen = true },
                     modifier = Modifier.fillMaxWidth(),
@@ -762,24 +738,28 @@ private fun MusicUrlImportDialog(
  * （如 globalThis['\x6c\x78']，字面量里没有 globalThis.lx）自动识别判非法，
  * 但强制种类能直接注册；去重 / 同名替换 / 激活平移全部复用 importMany。
  * 已手动选种类的不再重试（用户已定种类，失败就是真的不对）。
+ * 重试只针对“可能是混淆洛雪”的失败项：嗅探认可是洛雪（@name/musicUrl），
+ * 或既无 MF 特征也无网页特征；MF 缺方法 / 网页已有明确原因，不重试
+ * （否则缺方法的 MF 插件会被硬存成洛雪源）。
  * 文件级：MusicConfigPanel 与 MusicSourceManagePage 两处共用。
  */
 internal fun importWithLxRetry(items: List<Pair<String, String>>, kind: MusicSourceKind?): List<MusicStore.ImportResult> {
     val first = MusicStore.importMany(items, kind)
     if (kind != null) return first
-    val failed = ArrayList<Pair<String, String>>()
+    val failedIndices = ArrayList<Int>()
     for (i in items.indices) {
-        if (first.getOrNull(i) is MusicStore.ImportResult.Invalid) failed.add(items[i])
+        if (first.getOrNull(i) !is MusicStore.ImportResult.Invalid) continue
+        val code = items[i].second
+        val sniff = MusicFreeImport.sniffKind(code)
+        val retryable = sniff == MusicFreeImport.Kind.LX ||
+            (sniff == MusicFreeImport.Kind.UNKNOWN && !MusicFreeScriptProbe.looksMusicFree(code))
+        if (retryable) failedIndices.add(i)
     }
-    if (failed.isEmpty()) return first
-    val retry = MusicStore.importMany(failed, MusicSourceKind.LX)
+    if (failedIndices.isEmpty()) return first
+    val retry = MusicStore.importMany(failedIndices.map { items[it] }, MusicSourceKind.LX)
     val merged = first.toMutableList()
-    var retryIndex = 0
-    for (i in items.indices) {
-        if (first.getOrNull(i) is MusicStore.ImportResult.Invalid) {
-            merged[i] = retry[retryIndex]
-            retryIndex++
-        }
+    for ((retryIndex, i) in failedIndices.withIndex()) {
+        merged[i] = retry[retryIndex]
     }
     return merged
 }
@@ -826,8 +806,8 @@ internal fun splitScripts(text: String): List<Pair<String, String>> {
     return chunks.ifEmpty { listOf(nameOf(trimmed) to trimmed) }
 }
 
-/** 阻塞下载脚本全文（调用方负责放到 IO 线程） */
-private fun fetchScripts(raw: String): List<Pair<String, String>> {
+/** 阻塞下载脚本全文（调用方负责放到 IO 线程）；ConfigManagePage 的音乐导入共用 */
+internal fun fetchScripts(raw: String): List<Pair<String, String>> {
     val urls = raw.split('\n', '\r')
         .map { it.trim() }
         .filter { it.startsWith("http://") || it.startsWith("https://") }

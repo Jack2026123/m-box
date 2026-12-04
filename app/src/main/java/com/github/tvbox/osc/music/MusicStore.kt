@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.music
 
+import com.fongmi.android.tv.music.MusicFreeHeaderParser
+import com.fongmi.android.tv.music.MusicFreeImport
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.KV
 import com.github.tvbox.osc.util.LOG
@@ -199,7 +201,7 @@ object MusicStore {
         if (code.isNullOrBlank()) return ImportResult.Invalid("脚本内容为空")
 
         // 手感判定：MusicFree 插件长这样（module.exports = {...}）
-        // 洛雪音源长这样（globalThis.lx），必须先判 IG 再判 lx，
+        // 洛雪音源长这样（globalThis.lx），必须先判 MF 再判 lx，
         // 因为有些 MF 插件里也会出现字符串 "globalThis"
         var looksMusicFree = MusicFreeScriptProbe.looksMusicFree(code)
         val looksLx = code.contains("globalThis.lx") || code.contains("globalThis['lx']")
@@ -209,8 +211,22 @@ object MusicStore {
             return ImportResult.Invalid("既不是洛雪音源也不是 MusicFree 插件")
         }
 
+        // 误判修正：洛雪脚本里嵌的 UMD 库也会带 module.exports/exports.，
+        // 但真正的 MF 插件一定导出 getMediaSource；没有它就不是 MF，
+        // 按洛雪算（文件名 .plugin.js 同理，不再直接判 MF）。
+        if (looksLx && looksMusicFree && !MusicFreeHeaderParser.parse(code).hasMediaSource) {
+            looksMusicFree = false
+        }
+
         val kind = forcedKind
             ?: if (looksLx && !looksMusicFree) MusicSourceKind.LX else MusicSourceKind.MUSIC_FREE
+
+        // MF 校验（与旧的粘贴导入同一口径）：缺方法 / 网页 / 无法识别
+        // 都直接报原因、不入库；混淆过的洛雪脚本被误拦时由 importWithLxRetry
+        // 按洛雪重试（见 MusicConfigPanel.kt）。
+        if (kind == MusicSourceKind.MUSIC_FREE) {
+            MusicFreeImport.validateForImport(code)?.let { return ImportResult.Invalid(it) }
+        }
 
         val meta = MusicScriptParser.parseMeta(code)
         val id = buildId(kind, code)
