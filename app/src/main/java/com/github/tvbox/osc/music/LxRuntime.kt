@@ -834,11 +834,13 @@ class LxRuntime private constructor(
                 if (runtime.isReady || runtime.lastError.isNotBlank()) break
                 Thread.sleep(40)
             }
-            LOG.i(
-                "lx-obtain [" + displayName + "] ready=" + runtime.isReady +
-                    " platforms=" + runtime.sourcePlatforms.joinToString(",") +
-                    (if (runtime.lastError.isBlank()) "" else " err=" + runtime.lastError),
-            )
+            val outcome = "脚本启动 [" + displayName + "] 就绪=" + runtime.isReady +
+                " 平台=" + runtime.sourcePlatforms.joinToString(",") +
+                (if (runtime.lastError.isBlank()) "" else " 原因=" + runtime.lastError)
+            LOG.i("lx-obtain " + outcome)
+            // 写进悬浮日志：手机上脚本到底有没有注册上处理器，导日志就能看到，
+            // 不用再猜是加载失败、没注册还是没跑起来。
+            com.github.catvod.crawler.DebugLogStore.add("music", outcome)
             return runtime
         }
 
