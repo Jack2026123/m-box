@@ -614,7 +614,12 @@ private fun MainContent() {
                     }
                     HorizontalPager(
                         state = pagerState,
-                        userScrollEnabled = navAnimationEnabled,
+                        // 2026-12-05：主 pager 禁掉手指滑动切页，只留点底部导航切页。
+                        // 根因：pager 全屏可滑，竖向滑动稍带斜度就会被 pager 抢走当成横向翻页
+                        // （音乐页左滑落到网页页弹浏览器；设置页往下划翻到记录页、再翻到网页页），
+                        // 7 个 tab 都中招。点底部导航仍走 selectTab 编程式切页，不受影响；
+                        // navAnimationEnabled 只控制点按切页用不用动画。
+                        userScrollEnabled = false,
                         beyondViewportPageCount = 3,
                         modifier = Modifier
                             .fillMaxSize()
