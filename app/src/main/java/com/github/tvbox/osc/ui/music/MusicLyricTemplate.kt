@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.Color
 enum class DecorKind { HEART, FLOWER, GRID, CIRCLE, PLUS, HEXAGON }
 
 data class LyricVisualTemplate(
-    val id: Int, // 0 流光 / 1 青澜 / 2 星图 / 3 霓虹 / 4 演唱会 / 5 剧院 / 6 星空舞台 / 7 气泡 / 8 云阶 / 9 空间画布 / 10 雨天 / 11 四季 / 12 雾笺 / 13 町景 / 14 商籁
+    val id: Int, // 0 流光 / 1 青澜 / 2 星图 / 3 霓虹 / 4 演唱会 / 5 剧院 / 6 星空舞台 / 7 气泡 / 8 云阶 / 9 空间画布 / 10 雨天 / 11 四季 / 12 雾笺 / 13 町景 / 14 商籁 / 15 沙画 / 16 游子 / 17 武侠 / 18 极光舞台
     val name: String, // 设置面板显示名
     val kvId: String, // KV 短 id：liuguang / qinglan / xingtu / nihong / yanchanghui / juyuan / xingkongwutai / qipao / yunjie / kongjian / xiayu / siji / wujian / tingjing / shanglai
     // 版式（2.99）：散词 "scatter"（流光/星图/霓虹）；行版式——"waves" 青澜有序行（3.01，不再散词）/ "bubble" 气泡 / "steps" 云阶 / "depth" 空间画布 / "rain" 雨天 / "siji" 四季 / "mist" 雾笺 / "sign" 町景 / "magazine" 商籁
@@ -826,6 +826,49 @@ data class LyricVisualTemplate(
             spotlightAlpha = 0.15f,
         )
 
+
+        // 18 极光舞台（2026-12-05 新增）：深蓝紫底 + 3 条流动极光带（绿/青/紫）+ 暗星；
+        // 歌名/歌手发光、专辑封面居中带光晕、跟唱歌词列表；其余参数与星空舞台同款。
+        val JiguangWuTai = LyricVisualTemplate(
+            id = 18,
+            name = "极光舞台",
+            kvId = "jiguangwutai",
+            backgroundWash = null,
+            blobCount = 3,
+            blobHueShifts = listOf(0f, 0f, 0f),
+            blobFixedHue = 160f,
+            blobAlphas = listOf(0.20f, 0.15f, 0.10f),
+            blobRadii = listOf(0.60f, 0.50f, 0.42f),
+            blobFlow = true,
+            blobFlowAmplitude = 0.05f,
+            blobFlowPeriodSec = 10f,
+            halftone = false,
+            halftoneSpacingDp = 12f,
+            halftoneDotMinDp = 1f,
+            halftoneDotMaxDp = 3.5f,
+            halftoneAlpha = 0.18f,
+            decorKinds = setOf(DecorKind.HEART, DecorKind.FLOWER, DecorKind.GRID, DecorKind.CIRCLE, DecorKind.PLUS, DecorKind.HEXAGON),
+            decorCount = 12,
+            decorAlpha = 0.30f,
+            decorSizeMinDp = 16,
+            decorSizeMaxDp = 36,
+            sizeMinSp = 24f,
+            sizeMaxSp = 46f,
+            rotMaxDeg = 10f,
+            fillAlpha = 0.95f,
+            baseAlpha = 0.55f,
+            glowColors = listOf(Color(0xFF7DF9D4)),
+            glowBlurPx = 24f,
+            fillBold = true,
+            spotlightColors = listOf(
+                Color(0xFF7DF9D4),
+                Color(0xFF22D3EE),
+            ),
+            spotlightSweepAmp = 0.08f,
+            spotlightSweepPeriodSec = 6f,
+            spotlightAlpha = 0.16f,
+        )
+
         fun fromId(id: String?): LyricVisualTemplate = when (id) {
             "qinglan" -> QingLan
             "xingtu" -> XingTu
@@ -833,6 +876,7 @@ data class LyricVisualTemplate(
             "yanchanghui" -> YanChangHui
             "juyuan" -> JuYuan
             "xingkongwutai" -> XingKongWuTai
+            "jiguangwutai" -> JiguangWuTai
             "shahua" -> ShaHua
             "youzi" -> YouZi
             "wuxia" -> WuXia

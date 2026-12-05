@@ -99,6 +99,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.Dialog
@@ -799,7 +800,7 @@ fun MusicPlayerScreen(
             }
         }
 
-        // 2.98 舞台弹窗：只留星空舞台一款，选中即进全屏 Dialog；在舞台上时多一个退出舞台
+        // 2.98 舞台弹窗：两款（星空舞台 + 极光舞台），选中即进全屏 Dialog；在舞台上时多一个退出舞台
         if (stagePickerOpen) {
             Dialog(onDismissRequest = { stagePickerOpen = false }) {
                 Surface(
@@ -863,10 +864,13 @@ fun MusicPlayerScreen(
             }
         }
 
-        // 2.99 全屏 3D 舞台（镜台）：星空舞台走全屏 Dialog——黑底星空 + 暖橙光晕 + 散词排版 + 只留退出与进度；返回键与退出钮都回 prevTemplateId。
+        // 2.99 全屏 3D 舞台（镜台）：星空舞台 / 极光舞台走全屏 Dialog——星空：黑底星空 + 暖橙光晕 + 跟唱歌词；极光：深蓝紫底 + 极光带 + 歌名/封面 + 跟唱歌词；只留退出与进度；返回键与退出钮都回 prevTemplateId。
         if (lyricTemplateId in StageTemplateIds) {
             FullscreenStageDialog(
                 template = LyricVisualTemplate.fromId(lyricTemplateId),
+                title = state.title,
+                artist = state.subtitle,
+                artwork = state.artwork,
                 lines = state.lyrics,
                 lyricPositionMs = lyricPositionMs,
                 positionMs = state.positionMs,
@@ -1502,10 +1506,11 @@ private fun MusicInfo(title: String, subtitle: String, themeName: String) {
     }
 }
 
-// 2.99 全屏 3D 舞台（镜台）：星空舞台的全屏 Dialog。
-// 画布：黑底星空（确定性种子，亮度不一、少量闪烁、轻微漂移）+ 暖橙光晕（左上大团、右下弱团，跟着音乐呼吸）+ 细网格 + 细线装饰 + 小星点（36 颗，细小空气颗粒）。
-// 歌词：星空舞台散词动力学排版（视频同款）：只排当前句，词散开、各跳各的；左侧竖排 THEME；歌词同步、切行、底部进度一律不动；暂停时 timeSec 停住、景也停住。
-// 2026-12-05：只留星空舞台一款，演唱会/剧院/沙画/游子归家/武侠已删。
+// 2.99 全屏 3D 舞台（镜台）：星空舞台 / 极光舞台的全屏 Dialog。
+// 星空画布：黑底星空（确定性种子，亮度不一、少量闪烁、轻微漂移）+ 暖橙光晕（左上大团、右下弱团，跟着音乐呼吸）+ 细网格 + 细线装饰 + 小星点（36 颗，细小空气颗粒）。
+// 极光画布：深蓝紫底 + 3 条流动极光带（绿/青/紫）+ 暗星（20 颗、半亮）。
+// 歌词：跟唱列表（卡拉 OK 式）：行列表、当前句高亮、自动滚动到当前句、行底暗底；左侧竖排 THEME 只在星空画；歌词同步、切行、底部进度一律不动；暂停时 timeSec 停住、景也停住。
+// 2026-12-05：舞台两款（星空舞台 + 极光舞台），演唱会/剧院/沙画/游子归家/武侠已删；散词排版已删（不好看、看不出唱到哪）。
 private data class StageStar(
     val x: Float,
     val y: Float,
@@ -1520,6 +1525,9 @@ private data class StageStar(
 @Composable
 private fun FullscreenStageDialog(
     template: LyricVisualTemplate,
+    title: String,
+    artist: String,
+    artwork: String,
     lines: List<LyricLine>,
     lyricPositionMs: Long,
     positionMs: Long,
@@ -1565,10 +1573,11 @@ private fun FullscreenStageDialog(
         label = "stageLevel",
     )
 
-    // 只留星空舞台：黑底（2026-12-05：其余五款已删）。
-    val stageBackground = Color.Black
+    // 2026-12-05：舞台两款——星空舞台 + 极光舞台（其余五款已删）。
+    val isAurora = template.id == 18
+    val stageBackground = if (isAurora) Color(0xFF101736) else Color.Black // 极光：深蓝紫底；星空：黑底
     // 3.5x 舞台主色：纵深光晕/地板反光/暗角都吃这个色，不再只用平色底
-    val stageAccent = Color(0xFFFFB74D) // 星空舞台：暖橙
+    val stageAccent = if (isAurora) Color(0xFF8B5CF6) else Color(0xFFFFB74D) // 极光：紫；星空：暖橙
     // 星空：确定性种子（同首歌每次打开布局一致）
     val starCount = 36 // 视频款留白多，星点只作细小空气颗粒，不抢歌词
     val stars = remember(songKey, starCount) {
@@ -1598,103 +1607,191 @@ private fun FullscreenStageDialog(
                 .navigationBarsPadding(),
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // 3.5x 纵深打底：上下渐变 + 中央氛围光晕（跟歌取色、跟音乐呼吸）+ 地板 + 暗角；
-                // 原来的整块平色底是“廉价感”头号来源，先换掉它
-                drawStageDepth(size.width, size.height, stageBackground, stageAccent, timeSec, smoothLevel, mood, festival)
-                // 3.48 星空舞台暖光晕：视频里的大团暖橙光（左上、柔和、慢漂），画在星空之前
-                // 3.5x：光晕跟着音乐呼吸（半径 +12%、亮度 +30%），不再是死板的固定团
-                if (template.id == 6) {
-                    val blobCx = size.width * (0.32f + sin(timeSec * 0.10f) * 0.03f)
-                    val blobCy = size.height * (0.30f + cos(timeSec * 0.08f) * 0.02f)
-                    val blobR = minOf(size.width, size.height) * 0.62f * (1f + smoothLevel * 0.12f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFFFFB74D).copy(alpha = (0.39f * (1f + smoothLevel * 0.3f)).coerceIn(0f, 0.6f)),
-                                Color(0xFFFF8A3D).copy(alpha = (0.17f * (1f + smoothLevel * 0.3f)).coerceIn(0f, 0.4f)),
-                                Color.Transparent,
-                            ),
-                            center = Offset(blobCx, blobCy),
-                            radius = blobR,
-                        ),
-                        radius = blobR,
-                        center = Offset(blobCx, blobCy),
-                    )
-                    // 第二团弱暖光压在右下，像参考视频的摄影棚柔光；不画实体星体。
-                    val blob2Cx = size.width * (0.82f + sin(timeSec * 0.07f) * 0.025f)
-                    val blob2Cy = size.height * 0.76f
-                    val blob2R = minOf(size.width, size.height) * 0.48f * (1f + smoothLevel * 0.10f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFC47A).copy(alpha = (0.13f * (1f + smoothLevel * 0.3f)).coerceIn(0f, 0.3f)), Color.Transparent),
-                            center = Offset(blob2Cx, blob2Cy), radius = blob2R,
-                        ),
-                        radius = blob2R,
-                        center = Offset(blob2Cx, blob2Cy),
-                    )
-                }
-                // 近景光粒：金白双层，缓慢上浮并左右漂移；只在星空舞台绘制。
-                if (template.id == 6) {
-                    val rnd = Random(songKey.hashCode().toLong() xor 0x45AB12L)
-                    repeat(42) { i ->
-                        val x0 = rnd.nextFloat()
-                        val y0 = rnd.nextFloat()
-                        val speed = 0.008f + rnd.nextFloat() * 0.018f
-                        val y = ((y0 - timeSec * speed) % 1f + 1f) % 1f
-                        val x = x0 + sin(timeSec * (0.14f + i % 4 * 0.035f) + i) * 0.018f
-                        val fade = (sin(y * 3.14159f) * 0.58f).coerceIn(0f, 0.58f)
-                        val center = Offset(size.width * x, size.height * y)
-                        val radius = (if (i % 5 == 0) 3.2f else 1.6f).dp.toPx() * (1f + smoothLevel * 0.25f)
-                        if (i % 5 == 0) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color(0xFFFFC16E).copy(alpha = fade * 0.48f), Color.Transparent),
-                                    center = center, radius = radius * 5f,
-                                ),
-                                radius = radius * 5f, center = center,
-                            )
-                        }
+                if (isAurora) {
+                    // 极光舞台：深蓝紫纵深打底（不画节日装饰）+ 极光带 + 暗星
+                    drawStageDepth(size.width, size.height, stageBackground, stageAccent, timeSec, smoothLevel, mood, null)
+                    drawAuroraBands(size.width, size.height, timeSec, smoothLevel)
+                    // 暗星：只画一半星，亮度减半，别抢极光的风头
+                    stars.take(20).forEach { star ->
+                        val twinkle = 0.65f + 0.35f * sin(timeSec * star.twinkleSpeed + star.twinklePhase)
+                        val dx = sin(timeSec * star.driftSpeed + star.driftPhase) * 4.dp.toPx()
+                        val dy = cos(timeSec * star.driftSpeed * 0.8f + star.driftPhase) * 3.dp.toPx()
                         drawCircle(
-                            color = (if (i % 3 == 0) Color.White else Color(0xFFFFCA81)).copy(alpha = fade),
-                            radius = radius, center = center,
+                            color = Color.White.copy(alpha = (star.baseAlpha * 0.5f * twinkle).coerceIn(0f, 1f)),
+                            radius = star.radiusDp.dp.toPx(),
+                            center = Offset(size.width * star.x + dx, size.height * star.y + dy),
                         )
                     }
+                } else {
+                    // 3.5x 纵深打底：上下渐变 + 中央氛围光晕（跟歌取色、跟音乐呼吸）+ 地板 + 暗角；
+                    // 原来的整块平色底是“廉价感”头号来源，先换掉它
+                    drawStageDepth(size.width, size.height, stageBackground, stageAccent, timeSec, smoothLevel, mood, festival)
+                    // 3.48 星空舞台暖光晕：视频里的大团暖橙光（左上、柔和、慢漂），画在星空之前
+                    // 3.5x：光晕跟着音乐呼吸（半径 +12%、亮度 +30%），不再是死板的固定团
+                    if (template.id == 6) {
+                        val blobCx = size.width * (0.32f + sin(timeSec * 0.10f) * 0.03f)
+                        val blobCy = size.height * (0.30f + cos(timeSec * 0.08f) * 0.02f)
+                        val blobR = minOf(size.width, size.height) * 0.62f * (1f + smoothLevel * 0.12f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFFFFB74D).copy(alpha = (0.39f * (1f + smoothLevel * 0.3f)).coerceIn(0f, 0.6f)),
+                                    Color(0xFFFF8A3D).copy(alpha = (0.17f * (1f + smoothLevel * 0.3f)).coerceIn(0f, 0.4f)),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(blobCx, blobCy),
+                                radius = blobR,
+                            ),
+                            radius = blobR,
+                            center = Offset(blobCx, blobCy),
+                        )
+                        // 第二团弱暖光压在右下，像参考视频的摄影棚柔光；不画实体星体。
+                        val blob2Cx = size.width * (0.82f + sin(timeSec * 0.07f) * 0.025f)
+                        val blob2Cy = size.height * 0.76f
+                        val blob2R = minOf(size.width, size.height) * 0.48f * (1f + smoothLevel * 0.10f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFFFFC47A).copy(alpha = (0.13f * (1f + smoothLevel * 0.3f)).coerceIn(0f, 0.3f)), Color.Transparent),
+                                center = Offset(blob2Cx, blob2Cy), radius = blob2R,
+                            ),
+                            radius = blob2R,
+                            center = Offset(blob2Cx, blob2Cy),
+                        )
+                    }
+                    // 近景光粒：金白双层，缓慢上浮并左右漂移；只在星空舞台绘制。
+                    if (template.id == 6) {
+                        val rnd = Random(songKey.hashCode().toLong() xor 0x45AB12L)
+                        repeat(42) { i ->
+                            val x0 = rnd.nextFloat()
+                            val y0 = rnd.nextFloat()
+                            val speed = 0.008f + rnd.nextFloat() * 0.018f
+                            val y = ((y0 - timeSec * speed) % 1f + 1f) % 1f
+                            val x = x0 + sin(timeSec * (0.14f + i % 4 * 0.035f) + i) * 0.018f
+                            val fade = (sin(y * 3.14159f) * 0.58f).coerceIn(0f, 0.58f)
+                            val center = Offset(size.width * x, size.height * y)
+                            val radius = (if (i % 5 == 0) 3.2f else 1.6f).dp.toPx() * (1f + smoothLevel * 0.25f)
+                            if (i % 5 == 0) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(Color(0xFFFFC16E).copy(alpha = fade * 0.48f), Color.Transparent),
+                                        center = center, radius = radius * 5f,
+                                    ),
+                                    radius = radius * 5f, center = center,
+                                )
+                            }
+                            drawCircle(
+                                color = (if (i % 3 == 0) Color.White else Color(0xFFFFCA81)).copy(alpha = fade),
+                                radius = radius, center = center,
+                            )
+                        }
+                    }
+                    // 星空
+                    stars.forEach { star ->
+                        val twinkle = 0.65f + 0.35f * sin(timeSec * star.twinkleSpeed + star.twinklePhase)
+                        val dx = sin(timeSec * star.driftSpeed + star.driftPhase) * 4.dp.toPx()
+                        val dy = cos(timeSec * star.driftSpeed * 0.8f + star.driftPhase) * 3.dp.toPx()
+                        drawCircle(
+                            color = Color.White.copy(alpha = (star.baseAlpha * twinkle).coerceIn(0f, 1f)),
+                            radius = star.radiusDp.dp.toPx(),
+                            center = Offset(size.width * star.x + dx, size.height * star.y + dy),
+                        )
+                    }
+                    // 舞台布景：星空布景，星空之后；暂停时 timeSec 停住、景也停住
+                    drawStarScenery(size.width, size.height, timeSec, template, songKey, current)
+                    // 星空舞台不画光束（视频里没有光锥，只有暖光晕，3.48 已画）
+            
                 }
-                // 星空
-                stars.forEach { star ->
-                    val twinkle = 0.65f + 0.35f * sin(timeSec * star.twinkleSpeed + star.twinklePhase)
-                    val dx = sin(timeSec * star.driftSpeed + star.driftPhase) * 4.dp.toPx()
-                    val dy = cos(timeSec * star.driftSpeed * 0.8f + star.driftPhase) * 3.dp.toPx()
-                    drawCircle(
-                        color = Color.White.copy(alpha = (star.baseAlpha * twinkle).coerceIn(0f, 1f)),
-                        radius = star.radiusDp.dp.toPx(),
-                        center = Offset(size.width * star.x + dx, size.height * star.y + dy),
+            }
+            // 歌词：跟唱列表（卡拉 OK 式）——行列表、当前句高亮、自动滚动到当前句、行底暗底保证可读；
+            // 散词排版已删（不好看、看不出唱到哪）。星空和极光共用同一套跟唱列表。
+            if (isAurora) {
+                // 极光：歌名/歌手（中上部，发光）+ 专辑封面（居中，光晕）+ 跟唱歌词（封面下方）
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp)
+                        .padding(top = 8.dp, bottom = 92.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 22.sp,
+                            shadow = Shadow(color = Color(0xFF7DF9D4).copy(alpha = 0.8f), blurRadius = 16f),
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (artist.isNotEmpty()) {
+                        Text(
+                            text = artist,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                shadow = Shadow(color = Color(0xFF22D3EE).copy(alpha = 0.6f), blurRadius = 12f),
+                            ),
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                    // 专辑封面：居中 + 极光色光晕（跟着音乐轻呼吸）
+                    Box(
+                        modifier = Modifier.size(236.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val r = size.minDimension / 2f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFF4ADE80).copy(alpha = (0.32f * (1f + smoothLevel * 0.3f)).coerceIn(0f, 0.5f)),
+                                        Color(0xFF22D3EE).copy(alpha = 0.16f),
+                                        Color.Transparent,
+                                    ),
+                                    center = center,
+                                    radius = r,
+                                ),
+                                radius = r,
+                                center = center,
+                            )
+                        }
+                        MusicCover(
+                            artwork = artwork,
+                            side = 170.dp,
+                            playing = playing,
+                            onSeed = {},
+                            onSwatches = {},
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                    StageFollowLyrics(
+                        lines = lines,
+                        current = current,
+                        activeColor = Color(0xFF7DF9D4),
+                        onSeekLine = { onSeek(it) },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
-                // 舞台布景：星空布景，星空之后；暂停时 timeSec 停住、景也停住
-                drawStarScenery(size.width, size.height, timeSec, template, songKey, current)
-                // 星空舞台不画光束（视频里没有光锥，只有暖光晕，3.48 已画）
-            }
-            // 歌词（居中；星空漂浮 3D）
-            Box(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                AnimatedContent(
-                    targetState = current,
-                    transitionSpec = {
-                        // 星空舞台散词只淡入淡出（整块滑动会把散开的词一起拖走）
-                        fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(250))
-                    },
-                    label = "stage-lyrics",
-                ) { idx ->
-                    // 3.48 星空舞台散词动力学排版（视频同款）：只排当前句，词散开、各跳各的
-                    StageScatterLyrics(
+            } else {
+                // 星空：跟唱歌词居中大区
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp)
+                        .padding(bottom = 92.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    StageFollowLyrics(
                         lines = lines,
-                        currentIndex = idx,
-                        songKey = songKey,
-                        timeSec = timeSec,
-                        level = smoothLevel,
+                        current = current,
+                        activeColor = Color(0xFFFFD98A),
+                        onSeekLine = { onSeek(it) },
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight(0.82f),
                     )
                 }
             }
@@ -1740,201 +1837,135 @@ private fun FullscreenStageDialog(
     }
 }
 
-// 3.48 星空舞台散词动力学排版（视频同款）：当前句的词散在全屏，各自大小/位置/微转都不同；
-// 词一个一个弹进来（spring 回弹、每词晚 70ms），进来后一直跟着节拍跳（正弦上下跳 + 轻微缩放 + 慢速横漂 + 微转晃动）。
-// 无真节拍检测：节拍周期固定 0.55 秒，词与词之间相位错开，读起来像跟着节拍跳；暂停时 timeSec 停住、跳也停住。
-// 3.49 防堆叠：词不再纯随机撒点，改网格分格——每词一个格子（打乱顺序）、格内居中 + ±6% 抖动，字号夹在格内（宽/高各留 30%），
-// 保证相邻词不重叠；颜色亮白暖金轮换（用户 2026-11-18 定），挨近的词颜色不同也分得开。
-// 只留星空舞台一款。
-private data class StageScatterSlot(
-    val xFrac: Float,
-    val yFrac: Float,
-    val sizeScale: Float,
-    val rotDeg: Float,
-    val phase: Float,
+// 舞台跟唱歌词（卡拉 OK 式）：行列表、当前句高亮（更亮、暖金/极光绿、加粗稍大）、自动滚动让当前句
+// 保持在可视区中部附近；用户手动拖动后 5 秒内不自动跟随；每行底下加半透明暗底，星空/极光花背景上也读得清。
+// 同步用现成的 current（lyricIndex + displayPos），不另写同步逻辑；点行跳播（onSeekLine）。
+// 星空舞台和极光舞台共用这一套（散词排版已删：不好看、看不出唱到哪）。
+@Composable
+private fun StageFollowLyrics(
+    lines: List<LyricLine>,
+    current: Int,
+    activeColor: Color,
+    onSeekLine: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    var userScrolledAt by remember { mutableLongStateOf(0L) }
+    var viewportH by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collectLatest { interaction ->
+            if (interaction is DragInteraction.Stop || interaction is DragInteraction.Cancel) {
+                userScrolledAt = System.currentTimeMillis()
+            }
+        }
+    }
+    LaunchedEffect(current, viewportH) {
+        if (current < 0 || lines.isEmpty() || viewportH == 0) return@LaunchedEffect
+        if (System.currentTimeMillis() - userScrolledAt < 5000L) return@LaunchedEffect
+        // 当前句居中附近：行高按 54dp 估，目标行顶 = 视口一半 − 半行
+        val itemH = with(density) { 54.dp.toPx() }
+        val offset = (viewportH / 2f - itemH / 2f).toInt()
+        listState.animateScrollToItem(current, scrollOffset = -offset)
+    }
+    LazyColumn(
+        state = listState,
+        modifier = modifier.onSizeChanged { viewportH = it.height },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        itemsIndexed(lines) { index, line ->
+            val active = index == current
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = line.text,
+                    style = if (active) {
+                        MaterialTheme.typography.titleMedium.copy(fontSize = 22.sp)
+                    } else {
+                        MaterialTheme.typography.bodyLarge
+                    },
+                    color = if (active) activeColor else Color.White.copy(alpha = 0.55f),
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .background(
+                            color = Color.Black.copy(alpha = if (active) 0.45f else 0.30f),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable { onSeekLine(line.timeMs) },
+                )
+            }
+        }
+    }
+}
+
+// 极光舞台：2–3 条极光带，横跨画面上方，缓慢流动/波动。
+// 每条带是一条横向波浪带：上下缘正弦起伏、带内纵向渐变到透明；相位随 timeSec 缓慢漂移（几十秒一周期），
+// 亮度跟音乐轻呼吸；只用柔和渐变 + 低透明度，不做几何刻面或硬色块。
+private data class AuroraBand(
+    val topFrac: Float,
+    val bottomFrac: Float,
+    val topColor: Color,
+    val bottomColor: Color,
+    val speed: Float, // 相位漂移速度（弧度/秒）
+    val alpha: Float,
 )
 
-private fun estimateEmWidth(token: String): Float {
-    var em = 0f
-    for (ch in token) {
-        em += when {
-            ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF' ||
-                ch in '\u3040'..'\u30FF' || ch in '\uAC00'..'\uD7A3' -> 1.0f
-            ch in '\u3000'..'\u303F' || ch in '\uFF00'..'\uFFEF' -> 1.0f
-            ch.isWhitespace() -> 0.5f
-            else -> 0.55f
-        }
-    }
-    return em.coerceAtLeast(0.5f)
-}
-
-private fun stageLyricTokens(line: LyricLine): List<String> {
-    // 视频款不是把中文逐字撒满屏，而是“二字 / 三字短词组”错落排版。
-    // 即使 LRC words 已逐字切开，也从完整行重新组词；英文仍按单词。
-    val runs = ArrayList<String>()
-    val buf = StringBuilder()
-    fun flush() {
-        if (buf.isNotEmpty()) { runs.add(buf.toString()); buf.clear() }
-    }
-    for (ch in line.text.trim()) {
-        val cjk = ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF'
-        val punct = ch in '\u3000'..'\u303F' || ch in '\uFF00'..'\uFFEF'
-        when {
-            ch.isWhitespace() -> flush()
-            punct -> { flush(); if (runs.isNotEmpty()) runs[runs.lastIndex] = runs.last() + ch }
-            cjk -> {
-                if (buf.isNotEmpty() && buf.last() !in '\u4E00'..'\u9FFF' && buf.last() !in '\u3400'..'\u4DBF') flush()
-                buf.append(ch)
-            }
-            else -> {
-                if (buf.isNotEmpty() && (buf.last() in '\u4E00'..'\u9FFF' || buf.last() in '\u3400'..'\u4DBF')) flush()
-                buf.append(ch)
-            }
-        }
-    }
-    flush()
-    val out = ArrayList<String>()
-    for (run in runs) {
-        val isCjk = run.all { it in '\u4E00'..'\u9FFF' || it in '\u3400'..'\u4DBF' }
-        if (!isCjk) { out.add(run); continue }
-        if (run.length <= 2) { out.add(run); continue }
-        if (run.length == 3) {
-            out.add(run.substring(0, 1))
-            out.add(run.substring(1))
-            continue
-        }
-        val target = if (run.length <= 10) 2 else 3
-        val count = (run.length + target - 1) / target
-        val short = run.length / count
-        val extra = run.length % count
-        var at = 0
-        for (i in 0 until count) {
-            val len = short + if (i < extra) 1 else 0
-            out.add(run.substring(at, at + len)); at += len
-        }
-    }
-    return out
-}
-
-@Composable
-private fun StageScatterLyrics(
-    lines: List<LyricLine>,
-    currentIndex: Int,
-    songKey: String,
-    timeSec: Float,
-    level: Float, // 3.5x：词跳动的幅度跟音乐走
-) {
-    val line = lines.getOrNull(currentIndex) ?: return
-    val tokens = remember(line) { stageLyricTokens(line) }
-    if (tokens.isEmpty()) return
-
-    // 全屏锚点不是行列网格：每句按歌词时间重新抽取并打散，形状始终不完全对称。
-    val anchors = listOf(
-        0.16f to 0.18f, 0.66f to 0.14f, 0.40f to 0.29f, 0.75f to 0.36f,
-        0.18f to 0.46f, 0.55f to 0.51f, 0.29f to 0.64f, 0.72f to 0.69f,
-        0.13f to 0.79f, 0.47f to 0.82f, 0.83f to 0.55f, 0.48f to 0.41f,
+private fun DrawScope.drawAuroraBands(width: Float, height: Float, timeSec: Float, level: Float) {
+    if (width <= 0f || height <= 0f) return
+    val bands = listOf(
+        AuroraBand(0.07f, 0.19f, Color(0xFF4ADE80), Color(0xFF22D3EE), 0.05f, 0.50f),
+        AuroraBand(0.14f, 0.27f, Color(0xFF22D3EE), Color(0xFF818CF8), 0.065f, 0.42f),
+        AuroraBand(0.22f, 0.33f, Color(0xFFA78BFA), Color(0xFF4ADE80), 0.038f, 0.30f),
     )
-    fun slotsFor(target: LyricLine, count: Int, ghost: Boolean): List<StageScatterSlot> {
-        val rnd = Random(songKey.hashCode().toLong() * 31L + target.timeMs + if (ghost) 991L else 0L)
-        val shuffled = anchors.shuffled(rnd)
-        val bigIdx = if (count > 2) rnd.nextInt(count) else -1
-        return List(count) { i ->
-            val anchor = shuffled[i % shuffled.size]
-            var scale = 0.78f + rnd.nextFloat() * 0.70f
-            if (i == bigIdx) scale *= 1.35f
-            StageScatterSlot(
-                xFrac = (anchor.first + (rnd.nextFloat() - 0.5f) * 0.09f).coerceIn(0.06f, 0.90f),
-                yFrac = (anchor.second + (rnd.nextFloat() - 0.5f) * 0.075f).coerceIn(0.10f, 0.84f),
-                sizeScale = scale,
-                rotDeg = -9f + rnd.nextFloat() * 18f,
-                phase = rnd.nextFloat() * 6.283f,
-            )
+    val steps = 32
+    bands.forEachIndexed { bi, band ->
+        val phase = timeSec * band.speed + bi * 2.1f
+        val breathe = (0.85f + level * 0.30f).coerceIn(0f, 1.2f)
+        val alpha = (band.alpha * breathe).coerceIn(0f, 0.65f)
+        val topY = height * band.topFrac - height * 0.025f
+        val bottomY = height * band.bottomFrac + height * 0.025f
+        val topEdge = { x: Float ->
+            height * band.topFrac +
+                sin(x / width * 6.2832f * 1.2f + phase) * height * 0.018f +
+                sin(x / width * 6.2832f * 2.6f + phase * 1.6f) * height * 0.007f
         }
-    }
-    val slots = remember(line, songKey) { slotsFor(line, tokens.size, false) }
-    val enters = remember(line) { tokens.map { Animatable(0f) } }
-    LaunchedEffect(line) {
-        enters.forEachIndexed { i, anim ->
-            launch {
-                delay(i * 65L)
-                anim.animateTo(1f, spring(dampingRatio = 0.43f, stiffness = 220f))
-            }
+        val bottomEdge = { x: Float ->
+            height * band.bottomFrac +
+                sin(x / width * 6.2832f * 1.2f + phase * 0.9f + 1f) * height * 0.018f
         }
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val w = maxWidth.value
-        val h = maxHeight.value
-
-        // 短句只有 1–2 个视觉词时，用前后句的淡色残影补足空间，而不是硬拉一个巨大词。
-        if (tokens.size <= 2) {
-            listOfNotNull(
-                lines.getOrNull(currentIndex - 1)?.let { Triple(it, -1, 0.12f) },
-                lines.getOrNull(currentIndex + 1)?.let { Triple(it, 1, 0.15f) },
-            ).forEach { (ghostLine, direction, alpha) ->
-                val ghostTokens = remember(ghostLine) { stageLyricTokens(ghostLine).take(5) }
-                val ghostSlots = remember(ghostLine, songKey) { slotsFor(ghostLine, ghostTokens.size, true) }
-                ghostTokens.forEachIndexed { i, tok ->
-                    val slot = ghostSlots[i]
-                    val gx = if (direction < 0) slot.xFrac * 0.72f else 0.28f + slot.xFrac * 0.66f
-                    val gy = if (direction < 0) 0.07f + slot.yFrac * 0.22f else 0.72f + slot.yFrac * 0.17f
-                    val drift = sin(timeSec * 0.22f + slot.phase) * 10f
-                    Text(
-                        text = tok,
-                        fontSize = (22f + slot.sizeScale * 7f).sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = alpha),
-                        modifier = Modifier
-                            .offset(x = (gx * w + drift).dp, y = (gy * h).dp)
-                            .graphicsLayer { rotationZ = slot.rotDeg * 0.5f },
-                    )
-                }
+        val path = Path().apply {
+            moveTo(0f, topEdge(0f))
+            for (i in 0..steps) {
+                val x = width * i / steps
+                lineTo(x, topEdge(x))
             }
+            for (i in steps downTo 0) {
+                val x = width * i / steps
+                lineTo(x, bottomEdge(x))
+            }
+            close()
         }
-
-        tokens.forEachIndexed { i, tok ->
-            val slot = slots[i]
-            val enter = enters[i].value
-            val baseSize = when {
-                line.text.length <= 6 -> 58f
-                line.text.length <= 10 -> 50f
-                line.text.length <= 14 -> 44f
-                else -> 38f
-            }
-            val desired = baseSize * slot.sizeScale
-            val maxByWidth = (w * 0.72f) / estimateEmWidth(tok)
-            val fontSize = minOf(desired, maxByWidth).coerceIn(24f, 76f)
-            // 3.5x：词跳动的幅度跟音乐走——轻声时小跳、重拍时大跳
-            val beat = max(0f, sin(timeSec * 2f * PI.toFloat() / 0.62f + slot.phase)) * (0.35f + 0.65f * level)
-            val driftX = sin(timeSec * 0.42f + slot.phase) * w * 0.035f +
-                cos(timeSec * 0.17f + i) * 12f
-            val driftY = cos(timeSec * 0.36f + slot.phase) * h * 0.024f - beat * 12f
-            val enterX = (if (slot.xFrac < 0.5f) -90f else 90f) * (1f - enter)
-            val enterY = (55f + i * 8f) * (1f - enter)
-            val estimatedTextW = fontSize * estimateEmWidth(tok)
-            val x = (slot.xFrac * w - estimatedTextW * 0.42f + driftX + enterX)
-                .coerceIn(-w * 0.03f, w * 0.88f)
-            val y = slot.yFrac * h + driftY + enterY
-            val color = if (i % 3 == 1) Color(0xFFFFD98A) else Color.White
-            Text(
-                text = tok,
-                style = TextStyle(
-                    fontSize = fontSize.sp,
-                    fontWeight = if (i % 3 == 0) FontWeight.ExtraBold else FontWeight.Bold,
-                    color = color,
-                    shadow = Shadow(color = color.copy(alpha = (0.65f + 0.25f * level).coerceIn(0f, 1f)), blurRadius = 28f + 20f * level),
+        drawPath(
+            path = path,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    band.topColor.copy(alpha = alpha),
+                    band.bottomColor.copy(alpha = alpha * 0.7f),
+                    Color.Transparent,
                 ),
-                modifier = Modifier
-                    .offset(x = x.dp, y = y.dp)
-                    .graphicsLayer {
-                        rotationZ = slot.rotDeg + sin(timeSec * 0.55f + slot.phase) * 3.5f
-                        val sc = (0.30f + enter * 0.70f) * (1f + beat * 0.075f)
-                        scaleX = sc
-                        scaleY = sc
-                        alpha = enter
-                    },
-            )
-        }
+                startY = topY,
+                endY = bottomY,
+            ),
+        )
     }
 }
 
@@ -2731,11 +2762,11 @@ private val LyricTextColorNames = listOf("自动", "白色", "黑色", "主题�
 private val LyricGlowModeNames = listOf("自动", "柔和", "快速", "脉冲")
 
 // 2.98 舞台钮：只留星空舞台一款（2026-12-05：演唱会/剧院/沙画/游子归家/武侠已删）
-private val StageTemplateIds = listOf("xingkongwutai")
+private val StageTemplateIds = listOf("xingkongwutai", "jiguangwutai")
 // 2026-12-05 已删的五个舞台 id：旧存值落到星空舞台
 private val RemovedStageIds = listOf("yanchanghui", "juyuan", "shahua", "youzi", "wuxia")
 // 3.00：舞台名单独列——动效模板里不要舞台，舞台只在舞台弹窗里；LyricTemplateNames/Ids 从此不含舞台，舞台弹窗用这张名表
-private val StageTemplateNames = listOf("星空舞台")
+private val StageTemplateNames = listOf("星空舞台", "极光舞台")
 
 // 2.90 第 5 项 5A：词级动效模板——流光（默认）/ 青澜 / 星图 / 霓虹（2.91 替换第 4 款）/ 气泡 / 云阶 / 空间画布 / 雨天 / 四季 / 雾笺 / 町景 / 商籁（2.99 补 ICHIGOMUSIC 11 款里缺的 8 款）；3.00 起不含舞台三款（舞台只在舞台弹窗）
 private val LyricTemplateNames = listOf("流光", "青澜", "星图", "霓虹", "气泡", "云阶", "空间画布", "雨天", "四季", "雾笺", "町景", "商籁")
