@@ -432,13 +432,12 @@ private fun DrawScope.drawInsetBevelFrame(shape: Shape, s: Float, lightFactor: F
             if (tPos > 0f) {
                 // 2.28boost: 恢复方向性明暗（顶/左亮、底/右暗），让
                 // 「平面切面」真正读出受光与背光，三个 profile 差异立刻拉开。
+                // 2026-12-06：右/下背光暗面删掉——暗斜面贴着海报边，看着就是一圈
+                // 透明阴影；平面切面只留顶/左受光面。
                 val lightTone = white.copy(alpha = htScaled(lightScaled(0.38f * tPos, lightFactor)))
                 val midTone   = white.copy(alpha = htScaled(lightScaled(0.22f * tPos, lightFactor)))
-                val darkTone  = ReliefWarmGray.copy(alpha = htScaled(0.28f * tPos))
                 drawSide(topWedge, lightTone)   // 受光面
                 drawSide(leftWedge, midTone)    // 侧受光
-                drawSide(rightWedge, darkTone)  // 背光
-                drawSide(bottomWedge, darkTone) // 背光
             }
         }
     }
@@ -527,8 +526,9 @@ private fun DrawScope.drawDomeFace(shape: Shape, s: Float, lightFactor: Float) {
  * 内面 = 外框向中心缩放（f = 1 - 0.20s），内面的圆角跟着卡片圆角走
  * （圆角 0.1-1 微微圆、越大越圆润；圆角 0 时内面也是尖角）；
  * 内面一团柔和的淡白高光（光源左上，高光中心略偏左上，峰值 0.20s，
- * 柔和渐变到透明）；四边斜面各一层淡黑暖灰渐变（内缘透明 → 外缘
- * 最暗 0.12s，2026-12-05 暗面调淡：0.22 → 0.12，海报上不再有大块阴影），中间亮、四边暗。没有不透明色块，不画卡片外面。
+ * 柔和渐变到透明）；四边斜面不再画暗面——2026-12-06：暗斜面贴着海报
+ * 边，看着就是一圈透明阴影（0.22 → 0.12 调淡后还是有），所以整层暗面
+ * 删掉，鼓起只靠中间高光读出来。没有不透明色块，不画卡片外面。
  * 海报面本身的光影，不是投影。
  */
 private fun DrawScope.drawCushionFace(shape: Shape, s: Float, lightFactor: Float) {
@@ -541,48 +541,9 @@ private fun DrawScope.drawCushionFace(shape: Shape, s: Float, lightFactor: Float
     val innerPath = scaledOutlinePath(outline, f) ?: return
     val outerPath = outlineToPath(outline)
     val inner = innerPath.getBounds()
-    val dark = ReliefWarmGray
     clipPath(outerPath) {
-        // 四边斜面：外缘暗 → 内缘透明，夹在外框与内面之间。
-        clipPath(innerPath, ClipOp.Difference) {
-            val edgeAlpha = htScaled(0.12f * s)
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(dark.copy(alpha = edgeAlpha), Color.Transparent),
-                    startY = 0f,
-                    endY = inner.top,
-                ),
-                topLeft = Offset(0f, 0f),
-                size = Size(w, inner.top),
-            )
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, dark.copy(alpha = edgeAlpha)),
-                    startY = inner.bottom,
-                    endY = h,
-                ),
-                topLeft = Offset(0f, inner.bottom),
-                size = Size(w, h - inner.bottom),
-            )
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(dark.copy(alpha = edgeAlpha), Color.Transparent),
-                    startX = 0f,
-                    endX = inner.left,
-                ),
-                topLeft = Offset(0f, 0f),
-                size = Size(inner.left, h),
-            )
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, dark.copy(alpha = edgeAlpha)),
-                    startX = inner.right,
-                    endX = w,
-                ),
-                topLeft = Offset(inner.right, 0f),
-                size = Size(w - inner.right, h),
-            )
-        }
+        // 2026-12-06：四边暗斜面整层删掉——暗面贴着海报边，看着就是一圈
+        // 透明阴影；鼓起只靠下面的内面高光读出来。
         // 内面高光：淡白径向渐变，光源左上，高光中心略偏左上。
         clipPath(innerPath) {
             drawRect(
@@ -662,10 +623,10 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
             dy /= len
             val d = dx * lx + dy * ly
             // 2026-12-03: 白色全去掉，但刻面要看得见——不用白，改用暖灰的深浅区分：
-            // 受光面极淡暖灰 0.08、背光面 0.14（2026-12-05 暗面调淡：0.25 → 0.14，
-            // 海报上不再有大块阴影），明暗差仍在，刻面可读，全程无白。
+            // 受光面极淡暖灰 0.08、背光面 0.04（2026-12-06：0.14 → 0.04——背光面
+            // 贴着海报边，看着就是一圈透明阴影），明暗差仍在，刻面靠分界线可读，全程无白。
             val color = if (d < 0f) {
-                shade.copy(alpha = htScaled(0.14f * t * (-d)))
+                shade.copy(alpha = htScaled(0.04f * t * (-d)))
             } else {
                 shade.copy(alpha = htScaled(0.08f * t * d))
             }
@@ -1160,11 +1121,12 @@ private fun DrawScope.shapeCornerRadius(shape: Shape): Float {
  * 亮度不同、细净分界线、不用白、暖灰对比，切面边沿着卡片轮廓走，
  * 圆角 0 时就是尖的、锋利的）；圆角 0.1-1 = DOME 垫子鼓起来（Mike
  * 手绘图：中间的面浮起来、四边往下斜收到外框，像枕头/软垫；内面
- * 淡白高光、四边斜面淡黑，中间亮、四边暗；内面圆角跟着卡片圆角走、
+ * 淡白高光，四边不再画暗面（2026-12-06：暗斜面贴着海报边，看着就是
+ * 一圈透明阴影，所以删掉，鼓起只靠中间高光）；内面圆角跟着卡片圆角走、
  * 越大越圆润）。圆角滑杆拉到哪，形态就跟到哪；开关关 = 无立体。
- * FLAT = 淡光 + 内收斜面。亮边线
- * （drawCrispPosterRim）不再画——白圈贴着海报边，和 DOME 的“四边暗”、
- * FACETED 的“不用白”都冲突。At 0 this is a no-op (flat).
+ * FLAT = 淡光 + 内收斜面（只留受光面，背光暗面已删）。亮边线
+ * （drawCrispPosterRim）不再画——白圈贴着海报边，和 DOME、FACETED
+ * 的“不用白”都冲突。At 0 this is a no-op (flat).
  * [crispRim] 保留签名（调用方照常传），不再画。
  * 曲面（warp）是另一路（整张海报弯曲），不管这里。
  *
