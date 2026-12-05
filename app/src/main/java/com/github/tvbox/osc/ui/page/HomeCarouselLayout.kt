@@ -35,11 +35,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -60,7 +62,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.absoluteValue
+import kotlin.math.floor
+import kotlin.math.sin
 
 /**
  * 1.93 轮播（封面流）：顶部一排竖版海报，中间一张大，两边露出小半张
@@ -371,6 +376,8 @@ private fun CarouselWallHero(
     // 折叠 1 列：单张海报对折（见 PosterWallPage）；影廊 1 列：普通单张
     // 海报 cover-flow。竖向收紧：内容边距 96dp（比轮播的 72dp 更大，
     // 海报更小、占地更少），圆点上下留白收小。
+    // 翻页像翻书：一页一页翻过去（页面翻足 180° 再落回平的），
+    // 8 页翻完回第一页循环；翻过 90° 后露素色书页背，不露镜像海报。
     val wallSize = 1
     val walls = remember(videos, wallSize) { videos.chunked(wallSize) }
     val pageCount = walls.size.coerceAtLeast(1)
@@ -419,6 +426,9 @@ private fun CarouselWallHero(
     // cover-flow（中间一张、两边露出小海报）：离中心越远越小、越淡
     // （和轮播 CarouselHero 同款缩放/淡出）；内容边距 96dp，比轮播的
     // 72dp 更大，海报更小、竖向占地更少。
+    // 翻书：翻页像翻书一样一页一页翻过去——页面绕中心翻足 180° 再落回
+    // 平的（8 页翻完回第一页循环）；翻过 90° 后露素色书页背，不露镜像海报。
+    val flipCameraDistance = 6f * LocalDensity.current.density
     Column(modifier = Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
@@ -426,15 +436,24 @@ private fun CarouselWallHero(
             pageSpacing = 12.dp,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
-            val pageOffset =
-                ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
+            // 带符号的页偏移：0 = 居中，+1 = 左侧小海报，-1 = 右侧小海报。
+            // frac 让正向/反向翻页的页面都朝同一个方向翻（像同一本书的书页）；
+            // sin 让页面在两端（居中/侧边）都是平的，翻到中间翻足 180°。
+            val off = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val pageOffset = off.absoluteValue
             val coverScale = lerp(1f, 0.82f, pageOffset.coerceIn(0f, 1f))
             val coverAlpha = lerp(1f, 0.65f, pageOffset.coerceIn(0f, 1f))
+            val flipRotation = if (pageOffset > 1f) 0f else {
+                val frac = off - floor(off)
+                -180f * sin(PI.toFloat() * frac)
+            }
             Box(
                 modifier = Modifier.graphicsLayer {
                     scaleX = coverScale
                     scaleY = coverScale
                     alpha = coverAlpha
+                    rotationY = flipRotation
+                    cameraDistance = flipCameraDistance
                 },
             ) {
                 PosterWallPage(
@@ -444,6 +463,14 @@ private fun CarouselWallHero(
                     columns = 1,
                     fold = fold,
                     pageIndex = page,
+                )
+                // 书页背面：翻过 90° 后盖住镜像海报，露出一张素色书页背。
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .alpha(if (flipRotation.absoluteValue > 90f) 1f else 0f),
                 )
             }
         }
