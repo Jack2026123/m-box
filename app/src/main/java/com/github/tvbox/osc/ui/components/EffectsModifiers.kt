@@ -886,35 +886,6 @@ private fun DrawScope.drawCrispPosterRim(shape: Shape, s: Float, lightFactor: Fl
 
 
 /**
- * 1.92 空间感：投射阴影。光源在左上，卡片的影子投在背景上，
- * 落在右下方：偏移 (3dp·s, 5dp·s)，模糊 (6dp + 10dp·s)，暖灰，
- * 透明度 0.30·s。画在 drawBehind 里，位于卡片层之外（调用点
- * PressableCard 的 clip 在 fxCardShadow 之后，溢出不被裁），
- * 所以影子能落在卡片外面的背景上——这是“浮在空间里”最直接的证据。
- * 居中的晕影没有方向、没有距离，读出来只是光晕，不是影子。
- */
-private fun DrawScope.drawCastShadow(shape: Shape, s: Float) {
-    if (s <= 0f) return
-    val path = outlineToPath(shape.createOutline(size, layoutDirection, this))
-    val dx = (3f * s).dp.toPx()
-    val dy = (5f * s).dp.toPx()
-    val blurPx = (6f + 10f * s).dp.toPx()
-    val alpha = (0.30f * s * EffectsState.config.highTransparencyFactor).coerceIn(0f, 0.55f)
-    val paint = AndroidPaint().apply {
-        color = ReliefWarmGray.toArgb()
-        this.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
-        isAntiAlias = true
-        if (blurPx > 0f) maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-    }
-    with(drawContext.canvas.nativeCanvas) {
-        save()
-        translate(dx, dy)
-        drawPath(path.asAndroidPath(), paint)
-        restore()
-    }
-}
-
-/**
  * 1.92 空间感：侧面厚度。卡片顶面之外，在底边与右边各留一条
  * 窄暗边（宽 2dp + 3dp·s），从内侧透明渐变到外侧暗色，内侧
  * 边界压一条 1px 亮线——顶面与侧面交界的刃口。光源左上，
@@ -1077,13 +1048,17 @@ fun Modifier.fxCapsuleLift(shape: Shape, strength: Float = 1f, effects: EffectsC
 
 /**
  * 悬浮立体 for standalone cards (poster/detail/subscription cards with
- * air around them): 1.92 空间感——卡片是空间里的物体：定向投射阴影
- * 落在背景上（光源左上，影子右下方，随立体值偏移与模糊），底边与
- * 右边一条窄暗边读作卡片自身的侧面厚度，各剖面共用左上单光源。
- * NO extrusion tray — posters must never sit on a tray. At 0 this is a
- * no-op (flat). [crispRim] is the logtest42d poster-only bright
- * edge line (see [drawCrispPosterRim]); every other caller keeps
- * the un-rimmed rendering.
+ * air around them): 立体只做在卡片本身面上，不在外面画投射阴影圈
+ * （drawCastShadow 已删——立体是海报本身浮起来，不是外面一圈透明阴影）。
+ * 剖面分路，和 fxGroupBevel 同款：
+ * DOME（默认）= 中间一团柔和的高光往四周渐暗 + 四边收暗（drawDomeFace，
+ * 就是“海报鼓起来”的画法：光源左上、高光中心偏左上、低透明度、
+ * 柔和渐变、不盖图）；FACETED = 平切面亮度不同、细净分界线、不用白
+ * （drawFacetedFace）；FLAT = 淡光 + 内收斜面。亮边线
+ * （drawCrispPosterRim）不再画——白圈贴着海报边，和 DOME 的“四边暗”、
+ * FACETED 的“不用白”都冲突。At 0 this is a no-op (flat).
+ * [crispRim] 保留签名（调用方照常传），不再画。
+ * 曲面（warp）是另一路（整张海报弯曲），不管这里。
  *
  * Grouped settings cards do NOT use this per-card: inside a
  * SettingsGroup the segments sit 2dp apart and would paint over each
@@ -1095,15 +1070,21 @@ fun Modifier.fxCardShadow(shape: Shape, crispRim: Boolean = false, effects: Effe
     val cfg = effects ?: EffectsState.config
     val s = cfg.reliefMagnitude
     if (s <= 0f) return this
-    // 2.10 变厚鼓起：卡片不再要侧壁/阴影层与球冠，立体只靠
-    // 亮边渐淡的厚圆边；剖面档位不再分脸，厚圆边统一。海报亮边线保留。
+    // 立体定义收紧：只画卡片本身面上的立体（剖面脸），不在外面画投射阴影圈。
     return this
-        .drawBehind { drawCastShadow(shape, s.coerceAtMost(1.25f)) }
         .drawWithContent {
             drawContent()
-            drawSlabSide(shape, (s * 0.55f).coerceAtMost(0.8f))
-            drawBulgeEdge(shape, s * 0.72f, cfg.lightFactor)
-            if (crispRim) drawCrispPosterRim(shape, s * 0.75f, cfg.lightFactor)
+            when {
+                cfg.isReliefFaceted -> drawFacetedFace(shape, s, cfg.lightFactor)
+                cfg.isReliefDome -> drawDomeFace(shape, s, cfg.lightFactor)
+                cfg.isReliefPorcelain -> drawPorcelainFace(shape, s)
+                cfg.isReliefCocoa -> drawCocoaFace(shape, s)
+                cfg.isReliefCyber -> drawCyberFace(shape, s)
+                else -> {
+                    drawFaceSheen(shape, s, cfg.lightFactor)
+                    drawInsetBevelFrame(shape, s, cfg.lightFactor)
+                }
+            }
         }
 }
 
