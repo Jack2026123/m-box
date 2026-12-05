@@ -284,6 +284,9 @@ private fun CarouselHero(
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
             val video = videos[page % count]
+            // 3.16 占位图也要受控：图片没到手时球画不出来，立体不能跟着
+            // 跳——否则占位图既没球又没立体。onImage 里上报到手。
+            var posterLoaded by remember(video.pic) { mutableStateOf(false) }
             // 封面流：离中心越远越小、越淡，中间一张大，两边露出小半张。
             val pageOffset =
                 ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
@@ -300,9 +303,11 @@ private fun CarouselHero(
                     .aspectRatio(EffectsState.config.posterAspectRatio)
                     // 立体悬浮画在海报表面上，和分类行/列表页同款：
                     // 曲面成球时跳过（球自带网格高光，和 PressableCard 的
-                    // skipRelief 同款逻辑）；圆角跟全局走，默认 16dp，和原来一样。
+                    // skipRelief 同款逻辑）——只在图片到手时跳，没到手时
+                    // 球画不出来，立体得留着，否则占位图不受控。
+                    // 圆角跟全局走，默认 16dp，和原来一样。
                     .then(
-                        if (wallPosterEffects().warpDegree > 0f) Modifier
+                        if (wallPosterEffects().warpDegree > 0f && posterLoaded) Modifier
                         else Modifier.fxCardShadow(appCardShape(16.dp), effects = wallPosterEffects())
                     )
                     .clip(appCardShape(16.dp))
@@ -320,6 +325,7 @@ private fun CarouselHero(
                     warp = true,
                     effects = wallPosterEffects(),
                     onImage = { image ->
+                        posterLoaded = true
                         val pic = video.pic
                         if (!HomeBackdrop.has(pic)) {
                             scope.launch {
@@ -931,6 +937,8 @@ private fun FoldHeroWindmillPoster(
     onPosterImage: ((Movie.Video, Image) -> Unit)?,
 ) {
     val density = LocalDensity.current
+    // 3.16 占位图也要受控：图片没到手时球画不出来，立体不能跟着跳。
+    var posterLoaded by remember(video.pic) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .offset {
@@ -949,9 +957,11 @@ private fun FoldHeroWindmillPoster(
             }
             // 立体悬浮画在海报表面上，和分类行/列表页同款：
             // 曲面成球时跳过（球自带网格高光，和 PressableCard 的
-            // skipRelief 同款逻辑）；圆角跟全局走，默认 8dp，和原来一样。
+            // skipRelief 同款逻辑）——只在图片到手时跳，没到手时
+            // 球画不出来，立体得留着，否则占位图不受控。
+            // 圆角跟全局走，默认 8dp，和原来一样。
             .then(
-                if (wallPosterEffects().warpDegree > 0f) Modifier
+                if (wallPosterEffects().warpDegree > 0f && posterLoaded) Modifier
                 else Modifier.fxCardShadow(appCardShape(8.dp), effects = wallPosterEffects())
             )
             .clip(appCardShape(8.dp))
@@ -963,8 +973,9 @@ private fun FoldHeroWindmillPoster(
             tmdbCacheOnly = true, altName = video.en,
             size = PosterSize.LARGE, warp = true,
             effects = wallPosterEffects(),
-            onImage = onPosterImage?.let { handler ->
-                { image: Image -> handler(video, image) }
+            onImage = { image: Image ->
+                posterLoaded = true
+                onPosterImage?.invoke(video, image)
             },
             modifier = Modifier.fillMaxSize(),
         )

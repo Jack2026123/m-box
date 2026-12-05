@@ -49,6 +49,11 @@ fun PressableCard(
     // （fxCardShadow）与成球判定（warpDegree），形状仍走全局 cardShape
     // （形状不在七个覆盖字段里）。
     effects: EffectsConfig? = null,
+    // 3.16 占位图也要受控：图片没到手时球画不出来（WarpedPosterCanvas
+    // 只在位图到手时画），fxCardShadow 不能跟着跳——否则占位图既没球
+    // 又没立体，看着不受控。VodCard 在 onImage 里上报到手后才算 true；
+    // 默认 true（其他调用处老样子，不传就是到手）。
+    imageLoaded: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     // 2.70 卡片形状：只对海报卡生效（warp = true，即 VodCard），
@@ -75,8 +80,10 @@ fun PressableCard(
     // 不再留白色框；没成球（开关关 / 曲率为 0）照常走立体边。
     // 2.70：卡片形状时立体边沿形状走（用户定形状也要立体效果），
     // 成球也不跳过——形状框 + 球，立体由形状边承担。
+    // 3.16：成球跳立体只在图片到手时成立——图片没到手球画不出来，
+    // 立体得留着，否则占位图既没球又没立体，看着不受控。
     val warping = warp && cfg.warpDegree > 0f
-    val skipRelief = suppressRelief || (warping && cardShapeValue == 0)
+    val skipRelief = suppressRelief || (warping && cardShapeValue == 0 && imageLoaded)
     Box(
         modifier = modifier
             // logtest42c: poster cards get the crisp perimeter rim

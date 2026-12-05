@@ -528,7 +528,7 @@ private fun DrawScope.drawDomeFace(shape: Shape, s: Float, lightFactor: Float) {
  * （圆角 0.1-1 微微圆、越大越圆润；圆角 0 时内面也是尖角）；
  * 内面一团柔和的淡白高光（光源左上，高光中心略偏左上，峰值 0.20s，
  * 柔和渐变到透明）；四边斜面各一层淡黑暖灰渐变（内缘透明 → 外缘
- * 最暗 0.22s），中间亮、四边暗。没有不透明色块，不画卡片外面。
+ * 最暗 0.12s，2026-12-05 暗面调淡：0.22 → 0.12，海报上不再有大块阴影），中间亮、四边暗。没有不透明色块，不画卡片外面。
  * 海报面本身的光影，不是投影。
  */
 private fun DrawScope.drawCushionFace(shape: Shape, s: Float, lightFactor: Float) {
@@ -545,7 +545,7 @@ private fun DrawScope.drawCushionFace(shape: Shape, s: Float, lightFactor: Float
     clipPath(outerPath) {
         // 四边斜面：外缘暗 → 内缘透明，夹在外框与内面之间。
         clipPath(innerPath, ClipOp.Difference) {
-            val edgeAlpha = htScaled(0.22f * s)
+            val edgeAlpha = htScaled(0.12f * s)
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(dark.copy(alpha = edgeAlpha), Color.Transparent),
@@ -662,9 +662,10 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
             dy /= len
             val d = dx * lx + dy * ly
             // 2026-12-03: 白色全去掉，但刻面要看得见——不用白，改用暖灰的深浅区分：
-            // 受光面极淡暖灰 0.08、背光面加深到 0.25，明暗差拉开，刻面重新可读，全程无白。
+            // 受光面极淡暖灰 0.08、背光面 0.14（2026-12-05 暗面调淡：0.25 → 0.14，
+            // 海报上不再有大块阴影），明暗差仍在，刻面可读，全程无白。
             val color = if (d < 0f) {
-                shade.copy(alpha = htScaled(0.25f * t * (-d)))
+                shade.copy(alpha = htScaled(0.14f * t * (-d)))
             } else {
                 shade.copy(alpha = htScaled(0.08f * t * d))
             }

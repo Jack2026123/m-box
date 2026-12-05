@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,7 +73,12 @@ fun VodCard(
     // 底 + 矩形描边收掉；没到手时底留着当衬底。只在 posterElementId 非空
     // 时上报（Stacked 首页/网格）；Overlay 与无 id 的调用处不报。
     // 调用方传的 onPosterImage 照常调（首页网格第 0 张的环境光种子）。
+    // 3.16 占位图也要受控：图片到没到只在 VodPoster 内部知道，onImage
+    // 回调上报；没到手时 PressableCard 不跳立体（球画不出来，立体得留着），
+    // 到手后再按曲面成球的老逻辑跳。换图时重置。
+    var posterLoaded by remember(video.pic) { mutableStateOf(false) }
     val posterImageLoaded: (coil3.Image) -> Unit = { image ->
+        posterLoaded = true
         if (posterElementId != null) PosterLoadState.markLoaded(posterElementId)
         onPosterImage?.invoke(image)
     }
@@ -97,6 +105,7 @@ fun VodCard(
                 // 总开关关 → 原浮雕画（恢复最初的 AVBox）。没接管的海报一律不动。
                 suppressRelief = controlThemeManaged && !ControlThemeStore.shouldDrawOriginalStyle(),
                 effects = posterEffects,
+                imageLoaded = posterLoaded,
             ) {
                 Box(modifier = Modifier.aspectRatio(EffectsState.config.posterAspectRatio)) {
                     VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en, onImage = posterImageLoaded, warp = true, effects = posterEffects, modifier = Modifier.graphicsLayer { alpha = posterAlpha })
@@ -150,6 +159,7 @@ fun VodCard(
         shape = appCardShape(16.dp),
         warp = true,
         effects = posterEffects,
+        imageLoaded = posterLoaded,
     ) {
         Box(modifier = Modifier.aspectRatio(EffectsState.config.posterAspectRatio)) {
             VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en, onImage = posterImageLoaded, warp = true, effects = posterEffects, modifier = Modifier.graphicsLayer { alpha = posterAlpha })
