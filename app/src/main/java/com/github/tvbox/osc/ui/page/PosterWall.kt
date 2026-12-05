@@ -13,12 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -27,7 +21,6 @@ import coil3.Image
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.ui.components.VodCard
 import com.github.tvbox.osc.ui.components.VodCardStyle
-import com.github.tvbox.osc.ui.theme.EffectsState
 import kotlin.math.PI
 import kotlin.math.cos
 
@@ -43,11 +36,11 @@ import kotlin.math.cos
  * 前后深度上，像墙上挂着的一幅幅画、有深有浅。
  * 折叠：一块连起来折的折叠屏——倾斜 ±15°、透视 2.5×密度、
  * 只留横向三折叠，不下沉，不做纵向折。海报与海报之间都有缝
- * （4dp），缝隙做成铰链链接：每张海报左右两边各一条竖直金属销，
- * 板与板之间用铰链连着，折的时候绕铰链转。
+ * （10dp，先保证缝：海报可以收窄，缝不能省）；缝里不放铰链销，
+ * 就是一条干净的缝，折的时候绕竖直折线转。
  * 1/2/3/4 列全部用同一个三折叠格式（Mike 手绘图那个——
  * 上段上宽下窄、中段竖直、下段上窄下宽，外边朝前、中间在后，
- * 像一本打开的书（山谷形）；横向三折叠，铰链竖直，只绕 Y 轴折，
+ * 像一本打开的书（山谷形）；横向三折叠，折线竖直，只绕 Y 轴折，
  * 不做 rotationX）。列数一切样式不变，只有列数变。
  * 折数 = 列数：1 列一折、2 列二折、3 列三折、4 列四折
  * （像华为 Mate XT 三折叠那样），列数切了折叠跟着变。
@@ -109,8 +102,8 @@ fun foldAngleK(col: Int, columns: Int, tiltDeg: Float): Float =
 // 行间距按最挤的那对（k 之和最大）算，保证每对的投影缺口都不小于
 // targetGap。返回的行间距是“保底”的：最挤的那对正好是 targetGap，
 // 其他对的缺口只会比它大一点（不会贴上，也不会差太多）。
-// 4 列 15°、4dp、行宽 328dp：卡片 79.83dp、行间距 3.70dp，
-// 三对投影缺口 [5.21, 4.0, 5.21]dp；2 列：卡片 164.81dp。
+// 4 列 15°、10dp、行宽 328dp：卡片 75.29dp、行间距 8.57dp，
+// 三对投影缺口 [10.0, 8.86, 10.0]dp；2 列：卡片 161.76dp。
 fun foldRowMetrics(rowWidth: Dp, columns: Int, tiltDeg: Float, targetGap: Dp): Pair<Dp, Dp> {
     val n = columns.coerceAtLeast(1)
     // 注意：这里不用 sumOf/maxOfOrNull（lambda 返回 Float 时重载歧义，
@@ -130,9 +123,9 @@ fun foldRowMetrics(rowWidth: Dp, columns: Int, tiltDeg: Float, targetGap: Dp): P
 // 折叠第 i 对海报（第 i 张和第 i+1 张之间）的行内补齐量：
 // 投影缺口 = 补齐量 + C*(k_i + k_{i+1})，要它正好等于 targetGap。
 // 每对各补各的（中间那对斜得少、收进少，就多补一点），
-// 这样 4 列时第 2 张和第 3 张之间也有 4dp，不贴在一起。
-// 4 列 15°、4dp、卡片 110dp：三对补齐量 [1.92, 3.58, 1.92]dp；
-// 3 列：[2.13, 2.13]dp；2 列：0.25dp。
+// 这样 4 列时第 2 张和第 3 张之间也有 10dp，不贴在一起。
+// 4 列 15°、10dp、卡片 110dp：三对补齐量 [7.92, 9.58, 7.92]dp；
+// 3 列：[8.12, 8.12]dp；2 列：6.25dp。
 fun foldGapAfter(col: Int, columns: Int, cardWidth: Dp, tiltDeg: Float, targetGap: Dp): Dp {
     // 下一列是 (col+1) % columns：滚动行里一组的最后一张后面
     // 是下一组的第一张（第 0 列），那对缝也要按第 0 列的折角算。
@@ -186,28 +179,30 @@ fun Modifier.wallPoster(col: Int, columns: Int, index: Int, cameraDistance: Floa
 
 // 折叠单张海报的墙面姿态（双排墙面用，row = 第几排）：只有横向三折叠
 // （各列数的样式见 foldStyleAngle），不做纵向折（上下两排不再往反方向折，
-// 看着干净、不乱）；不下沉。海报左右两边各一条铰链销（见 foldHingePins）。
+// 看着干净、不乱）；不下沉；没有铰链销（缝里就是一条干净的缝）。
+// 注意 clip 在 graphicsLayer 外面（先裁、后转）：转出来的海报被裁在自己
+// 那个框里，朝前的边再怎么被透视放大也伸不到旁边那张上去——布局上的缝
+// 就是视觉上的缝的下限，缝先保证了，才谈别的。不要把 clip 移回里面。
 fun Modifier.foldPoster(col: Int, columns: Int, row: Int, cameraDistance: Float): Modifier {
     val rotationY = foldStyleAngle(col, columns, FOLD_TILT_DEG)
     return this
+        .clip(RoundedCornerShape(8.dp))
         .graphicsLayer {
             this.rotationY = rotationY
             this.cameraDistance = cameraDistance
         }
-        .clip(RoundedCornerShape(8.dp))
-        .foldHingePins()
 }
 
 // 折叠单张海报的墙面姿态（单排行，分类行用）：只有横向折叠，没有纵向折；不下沉。
 fun Modifier.foldPosterRow(col: Int, columns: Int, cameraDistance: Float): Modifier {
     val rotationY = foldStyleAngle(col, columns, FOLD_TILT_DEG)
+    // clip 在 graphicsLayer 外面：转出来的海报不出自己那个框，缝才保得住（见 foldPoster）。
     return this
+        .clip(RoundedCornerShape(8.dp))
         .graphicsLayer {
             this.rotationY = rotationY
             this.cameraDistance = cameraDistance
         }
-        .clip(RoundedCornerShape(8.dp))
-        .foldHingePins()
 }
 
 // 折叠单张海报的墙面姿态（列表页网格用）：只有横向三折叠，
@@ -215,52 +210,13 @@ fun Modifier.foldPosterRow(col: Int, columns: Int, cameraDistance: Float): Modif
 fun Modifier.foldGridPoster(index: Int, columns: Int, cameraDistance: Float): Modifier {
     val col = index % columns
     val rotationY = foldStyleAngle(col, columns, FOLD_TILT_DEG)
+    // clip 在 graphicsLayer 外面：转出来的海报不出自己那个框，缝才保得住（见 foldPoster）。
     return this
+        .clip(RoundedCornerShape(8.dp))
         .graphicsLayer {
             this.rotationY = rotationY
             this.cameraDistance = cameraDistance
         }
-        .clip(RoundedCornerShape(8.dp))
-        .foldHingePins()
-}
-
-// 铰链销的金属渐变：中间亮、两边稍暗，像一根竖直的金属销；
-// 不要黑（黑边看着像阴影），两边用中灰。
-private fun foldHingeBrush(): Brush = Brush.horizontalGradient(
-    colors = listOf(
-        Color(0.55f, 0.55f, 0.55f, 0.5f),
-        Color.White.copy(alpha = 0.8f),
-        Color(0.55f, 0.55f, 0.55f, 0.5f),
-    ),
-)
-
-// 铰链：折叠海报左右两边各画一条竖直金属销（2.5dp 粗、圆头），
-// 板与板之间用铰链连着，缝隙就是铰链的位置，折的时候绕铰链转。
-// 销画在卡片的左右边缘（折面转过去之后，销正好落在海报之间的缝里，
-// 竖直、不跟着海报斜），长度 = 海报高（从顶边到底边）：海报宽 /
-// 宽高比就是海报高；卡片还含下面的标题字，所以销只盖海报那段，
-// 不压到底下的标题字。影廊没有铰链（它不是折叠屏）。
-// 注意：这个 drawWithContent 在 graphicsLayer 外面（后面），
-// 所以销是竖直的、不会跟着海报一起斜。
-private fun Modifier.foldHingePins(): Modifier = this.drawWithContent {
-    drawContent()
-    val pinW = 2.5.dp.toPx()
-    val pinH = (size.width / EffectsState.config.posterAspectRatio)
-        .coerceAtMost(size.height)
-    val brush = foldHingeBrush()
-    val radius = CornerRadius(pinW / 2, pinW / 2)
-    drawRoundRect(
-        brush = brush,
-        topLeft = Offset(0f, 0f),
-        size = Size(pinW, pinH),
-        cornerRadius = radius,
-    )
-    drawRoundRect(
-        brush = brush,
-        topLeft = Offset(size.width - pinW, 0f),
-        size = Size(pinW, pinH),
-        cornerRadius = radius,
-    )
 }
 
 // 1 列单张海报的姿态：轻微倾斜（保留 3D 感），不下沉、不缩放。
@@ -283,8 +239,8 @@ fun singleColumnTilt(position: Int): Float =
  * （VodCard Stacked：海报图 + 右上集数徽章 + 下方标题），与分类行一致。
  * 没有深色底框，直接排在页面底色上；海报之间不重叠。
  * 影廊：缺口 6dp，透视倾斜 + 交错下沉（奇数位下沉 36px、缩 0.94，
- * 更远）。折叠：每对海报之间都有 4dp 缝（逐对补齐，中间那对也不贴），
- * 缝里是铰链销；横向三折叠（折角 ±15°），立体感比影廊更强；
+ * 更远）。折叠：每对海报之间都有 10dp 缝（逐对补齐，中间那对也不贴），
+ * 缝里不放铰链销；横向三折叠（折角 ±15°），立体感比影廊更强；
  * 上下两排之间也留 12dp 竖向缝（不黏在一起）。
  * 1 列：折叠和影廊一样，一页一张正常宽的海报（平的，不切三条）；
  * 自动翻页靠轮播 4 秒一切（就是翻页），
@@ -306,7 +262,7 @@ fun PosterWallPage(
 ) {
     val cameraDistance = if (fold) foldCameraDistance() else wallCameraDistance()
     val tiltDeg = if (fold) FOLD_TILT_DEG else GALLERY_TILT_DEG
-    val targetGap = if (fold) 4.dp else 6.dp
+    val targetGap = if (fold) 10.dp else 6.dp
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val cols = columns.coerceIn(1, 4)
         if (cols == 1) {
@@ -367,7 +323,7 @@ fun PosterWallPage(
             return@BoxWithConstraints
         }
         // 折叠用 foldRowMetrics：卡片宽按 k 总和算、行间距按最挤的那对算，
-        // 保证每对投影缺口都不小于 4dp（影廊还是 wallRowMetrics，缺口 6dp，
+        // 保证每对投影缺口都不小于 10dp（影廊还是 wallRowMetrics，缺口 6dp，
         // 用同一个折角算就行——影廊每张斜得一样多）。
         val (cardWidth, spacing) = if (fold) foldRowMetrics(maxWidth - 32.dp, cols, tiltDeg, targetGap)
         else wallRowMetrics(maxWidth - 32.dp, cols, tiltDeg, targetGap)
@@ -447,7 +403,7 @@ private fun WallRow(
                     // 折叠：每张海报后面垫上它那对的补齐量（最后一张不用垫，
                     // 后面没有海报了）；影廊不用垫。
                     .let {
-                        if (fold && i < videos.size - 1) it.padding(end = foldGapAfter(i, columns, cardWidth, FOLD_TILT_DEG, 4.dp))
+                        if (fold && i < videos.size - 1) it.padding(end = foldGapAfter(i, columns, cardWidth, FOLD_TILT_DEG, 10.dp))
                         else it
                     },
                 style = VodCardStyle.Stacked,

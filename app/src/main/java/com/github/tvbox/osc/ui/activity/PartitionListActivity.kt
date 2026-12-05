@@ -363,10 +363,10 @@ private fun VideoGrid(
     )
     val cameraDistance = if (isFold) foldCameraDistance() else wallCameraDistance()
     val tiltDeg = if (isFold) FOLD_TILT_DEG else GALLERY_TILT_DEG
-    val targetGap = if (isFold) 4.dp else 6.dp
+    val targetGap = if (isFold) 10.dp else 6.dp
     val hSpacing = if (isWall) {
         // 折叠用 foldRowMetrics：行间距按最挤的那对（k 之和最大）算，
-        // 保证每对投影缺口都不小于 4dp（影廊还是 wallRowMetrics，
+        // 保证每对投影缺口都不小于 10dp（影廊还是 wallRowMetrics，
         // 每张斜得一样多，缺口 6dp）。
         if (isFold) foldRowMetrics(maxWidth - 32.dp, gridColumns, tiltDeg, targetGap).second
         else wallRowMetrics(maxWidth - 32.dp, gridColumns, tiltDeg, targetGap).second

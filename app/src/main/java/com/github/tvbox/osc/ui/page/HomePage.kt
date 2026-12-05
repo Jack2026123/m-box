@@ -586,8 +586,8 @@ fun HomePage(
                     )
                 }
                 // 折叠：与影廊同一套页面骨架，顶部是大小海报轮播，
-                // 分类行做折叠海报墙（横向三折叠，折角 ±15°，折数 = 列数，
-                // 1/2/3/4 列各一种样式，比影廊更立体）。
+                // 分类行做折叠海报墙（横向三折叠，折角 ±15°，
+                // 1/2/3/4 列全部统一成手绘图的山谷形，比影廊更立体）。
                 HomeSettings.HomeLayout.Fold -> {
                     HomeCarouselLayout(
                         vm = vm,
@@ -794,9 +794,9 @@ internal fun PartitionSection(
 
             HomeViewModel.PartitionState.Ready -> {
                 // 海报墙行与轮播顶部共用同一套排布：透视倾斜、交错下沉；
-                // 折叠行：横向三折叠（折角 ±15°；3 列是手绘图的山谷形，
-                // 2 列是屋脊形，4 列是手风琴，1 列是 N 字形），
-                // 每对海报之间都有 4dp 缝（缝里是铰链销）。
+                // 折叠行：横向三折叠（折角 ±15°；1/2/3/4 列全部统一成
+                // 手绘图的山谷形，外边朝前、中间在后），
+                // 每对海报之间都有 10dp 缝（先保证缝，海报可以收窄，缝不能省；缝里不放铰链销）。
                 val cameraDistance = if (foldWall) foldCameraDistance() else wallCameraDistance()
                 val wallCols = wallColumns.coerceIn(1, 4)
                 val rowContent: LazyListScope.(Dp) -> Unit = { effectiveWidth ->
@@ -826,12 +826,12 @@ internal fun PartitionSection(
                                     }
                                 }
                                 // 折叠多列：每张海报后面垫上它那对的补齐量
-                                // （foldGapAfter），每对投影缺口都是 4dp，
+                                // （foldGapAfter），每对投影缺口都是 10dp，
                                 // 中间那对也不贴；最后一张后面没有海报了，不垫。
                                 // 1 列不用垫（行间距就是 4dp）。
                                 .let {
                                     if (foldWall && wallCols > 1 && index < videos.size - 1)
-                                        it.padding(end = foldGapAfter(index % wallCols, wallCols, effectiveWidth, FOLD_TILT_DEG, 4.dp))
+                                        it.padding(end = foldGapAfter(index % wallCols, wallCols, effectiveWidth, FOLD_TILT_DEG, 10.dp))
                                     else it
                                 },
                                 posterSurfaceModifier = controlSurfaceModifier(posterId, ControlElementKind.POSTER),
@@ -851,13 +851,13 @@ internal fun PartitionSection(
                 if (posterWall || foldWall) {
                     // 海报墙行：去掉大黑框（深色底条），海报直接排在页面底色上，
                     // 只留透视倾斜和交错下沉；间距按透视收窄补偿（影廊缺口 6dp、
-                    // 折叠缺口 4dp 一条细缝），不重叠，海报一个是一个，
+                    // 折叠缺口 10dp），不重叠，海报一个是一个，
                     // 前一张不盖后一张，标题和集数标签都不被盖住。
                     // 1 列：一排一张大海报，卡片宽 = 内容宽的一半（别满宽，
                     // 不然一张竖向占大半屏），影廊轻微倾斜 ±14° 交替；
                     // 折叠 1 列是正常海报（平的，统一山谷形，单列就是平的）。
                     val tiltDeg = if (foldWall) FOLD_TILT_DEG else GALLERY_TILT_DEG
-                    val targetGap = if (foldWall) 4.dp else 6.dp
+                    val targetGap = if (foldWall) 10.dp else 6.dp
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                         val rowCardWidth = if (wallCols == 1) {
                             (maxWidth - 32.dp) * SINGLE_COLUMN_WIDTH_FRACTION
