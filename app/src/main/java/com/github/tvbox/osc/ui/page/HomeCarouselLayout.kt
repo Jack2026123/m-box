@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -76,8 +77,9 @@ import kotlin.math.sin
  * 海报下面带影片信息），其余不动；顶部轮播固定 1 列 cover-flow
  * （一页一张海报、左右自动翻），不跟列数走。
  * 折叠模式（posterWall = true + foldWall = true）：分类行做折叠海报墙
- * （横向三折叠，折角 ±28°，折数 = 列数，三张贴紧成一组）；顶部轮播
- * 同样固定 1 列 cover-flow，1 列时是单张海报对折。
+ * （横向三折叠，折角 ±15°，折数 = 列数）；顶部轮播是大小海报轮播
+ * （见 FoldHeroCarousel：中间一张大海报、四个角四张小海报，
+ * 谁转到中间谁放大，4 秒自动转一圈循环，也能手动左右滑）。
  */
 @Composable
 fun HomeCarouselLayout(
@@ -91,8 +93,7 @@ fun HomeCarouselLayout(
     onBackdropSeed: (Int?) -> Unit = {},
     // 影廊模式：顶部与分类行都做海报墙；轮播模式保持原样。
     posterWall: Boolean = false,
-    // 折叠模式：顶部与分类行都做折叠海报墙（横向三折叠，折角 ±28°）；
-    // 须与 posterWall = true 一起用。
+    // 折叠模式：须与 posterWall = true 一起用。
     foldWall: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -113,8 +114,9 @@ fun HomeCarouselLayout(
         orderedIds.mapNotNull { byId[it] }
     }
 
-    // 顶上轮播固定 1 列 cover-flow（影廊/折叠都一样）：一页一张海报，
-    // 4 秒自动翻，不跟列数走；列数只控制下面的分类行和列表页。
+    // 顶上轮播：折叠是大小海报轮播（见 FoldHeroCarousel）；影廊/轮播是
+    // 固定 1 列 cover-flow，一页一张海报，4 秒自动翻，不跟列数走；
+    // 列数只控制下面的分类行和列表页。
     // 固定取 8 张（和轮播模式一样），凑 8 页。
     val wallColumns by HomeSettings.wallColumnsFlow.collectAsStateWithLifecycle()
     val carouselVideos = rec.videos.take(8)
@@ -133,12 +135,17 @@ fun HomeCarouselLayout(
         ) {
             if (carouselVideos.isNotEmpty()) {
                 item(key = "carousel") {
-                    if (posterWall) {
+                    if (foldWall) {
+                        FoldHeroCarousel(
+                            videos = carouselVideos,
+                            onCardClick = onCardClick,
+                            onBackdropSeed = onBackdropSeed,
+                        )
+                    } else if (posterWall) {
                         CarouselWallHero(
                             videos = carouselVideos,
                             onCardClick = onCardClick,
                             onBackdropSeed = onBackdropSeed,
-                            fold = foldWall,
                         )
                     } else {
                         CarouselHero(
@@ -369,13 +376,11 @@ private fun CarouselWallHero(
     videos: List<Movie.Video>,
     onCardClick: (Movie.Video) -> Unit,
     onBackdropSeed: (Int?) -> Unit,
-    fold: Boolean = false,
 ) {
-    // 顶上轮播固定 1 列 cover-flow：影廊和折叠都一样，一页一张海报，
-    // 4 秒切一张，可左右滑，不跟列数走；列数只控制分类行和列表页。
-    // 折叠 1 列：单张海报对折（见 PosterWallPage）；影廊 1 列：普通单张
-    // 海报 cover-flow。竖向收紧：内容边距 96dp（比轮播的 72dp 更大，
-    // 海报更小、占地更少），圆点上下留白收小。
+    // 顶上轮播固定 1 列 cover-flow（影廊专用，折叠走 FoldHeroCarousel）：
+    // 一页一张海报，4 秒切一张，可左右滑，不跟列数走；列数只控制分类行和列表页。
+    // 影廊 1 列：普通单张海报 cover-flow。竖向收紧：内容边距 96dp
+    // （比轮播的 72dp 更大，海报更小、占地更少），圆点上下留白收小。
     // 翻页像翻书：一页一页翻过去（页面翻足 180° 再落回平的），
     // 8 页翻完回第一页循环；翻过 90° 后露素色书页背，不露镜像海报。
     val wallSize = 1
@@ -461,7 +466,7 @@ private fun CarouselWallHero(
                     onCardClick = onCardClick,
                     onPosterImage = onPosterImage,
                     columns = 1,
-                    fold = fold,
+                    fold = false,
                     pageIndex = page,
                 )
                 // 书页背面：翻过 90° 后盖住镜像海报，露出一张素色书页背。
@@ -500,5 +505,347 @@ private fun CarouselWallHero(
                 }
             }
         }
+    }
+}
+
+// 折叠顶上：大小海报轮播（影廊的翻书轮播不动，沉浸/普通/简约/轮播不动）。
+// 5 个位置：左上、左下、中间、右上、右下；中间永远是 1 张大海报，
+// 四个角是小海报；海报在这 5 个位置之间转，谁转到中间谁就是大海报，
+// 离开中间的变回小海报。海报数不固定：8 张就轮着进这 5 个位置
+// （一次显示 5 张，剩下 3 张在外面等着）；5 张以下有几张排几张，
+// 不够 5 张不硬凑：4 张是中间大 + 3 张小排周围，3 张是中间大 + 两边小，
+// 2 张是中间大 + 旁边 1 张小，1 张就中间 1 张大海报。
+// 一直循环着转：转完一圈再从头转；4 秒自动转一组，也能手动左右滑切页；
+// 圆点保留（点数 = 海报数）。平着的，不斜、不翻书、不露两边小海报，
+// 干净利落；主海报下面有标题（CarouselHero 同款渐变 + 标题），
+// 小海报不带标题；点哪张进哪张的详情。
+
+// 5 个位置的轮换顺序（左上 → 左下 → 中间 → 右上 → 右下）：
+// 海报按这个顺序依次进位置，每转一页窗口滑 1 格，中间永远是大海报。
+private fun foldHeroSlotOrder(count: Int): List<Int> = when {
+    count >= 5 -> listOf(0, 1, 2, 3, 4)
+    count == 4 -> listOf(0, 1, 2, 3)
+    count == 3 -> listOf(0, 1, 2)
+    count == 2 -> listOf(0, 1)
+    else -> listOf(0)
+}
+
+// 第 page 页时，中间（大海报）位置上是第几张海报：
+// 位置按 slotOrder 的顺序轮换，中间位置的下标是 slotOrder 里的第 2 个
+// （5 张时）——直接用 page 对海报数取模，一页一张往前轮。
+private fun foldHeroCenterIndex(page: Int, count: Int): Int =
+    if (count <= 0) 0 else page.mod(count)
+
+// 折叠顶上大小海报轮播。
+@Composable
+private fun FoldHeroCarousel(
+    videos: List<Movie.Video>,
+    onCardClick: (Movie.Video) -> Unit,
+    onBackdropSeed: (Int?) -> Unit,
+) {
+    val count = videos.size
+    if (count == 0) return
+    val pageCount = count
+    val pagerState = rememberPagerState(pageCount = { pageCount })
+    val scope = rememberCoroutineScope()
+
+    // 轮播跟海报变色：当前页定下来就取中间那张大海报的 seed。
+    var settledPage by remember { mutableStateOf(0) }
+    var pendingPic by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { settledPage = it }
+    }
+    val settledPic = videos.getOrNull(foldHeroCenterIndex(settledPage, count))?.pic
+    LaunchedEffect(settledPage) {
+        if (settledPic.isNullOrEmpty()) return@LaunchedEffect
+        if (HomeBackdrop.has(settledPic)) {
+            onBackdropSeed(HomeBackdrop.seedOf(settledPic))
+        } else {
+            pendingPic = settledPic
+        }
+    }
+
+    // 自动轮播：4 秒转一组，一直循环（转完一圈回第一组）；用户正在滑的时候不抢。
+    LaunchedEffect(pagerState, pageCount) {
+        while (true) {
+            delay(4000)
+            if (pageCount > 1 && !pagerState.isScrollInProgress) {
+                pagerState.animateScrollToPage((pagerState.currentPage + 1) % pageCount)
+            }
+        }
+    }
+
+    val onPosterImage: (Movie.Video, Image) -> Unit = { video, image ->
+        val pic = video.pic
+        if (!HomeBackdrop.has(pic)) {
+            scope.launch {
+                val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
+                HomeBackdrop.put(pic, seed)
+                LOG.i("carousel-backdrop seed=${seed ?: -1} pic=${pic.orEmpty().takeLast(24)}")
+                if (pic == pendingPic) onBackdropSeed(seed)
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth(),
+        ) { page ->
+            FoldHeroPage(
+                videos = videos,
+                centerIndex = foldHeroCenterIndex(page, count),
+                onCardClick = onCardClick,
+                onPosterImage = onPosterImage,
+            )
+        }
+        // 圆点：居中，当前页是拉长的彩色胶囊；点数 = 海报数。
+        if (pageCount > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(pageCount) { i ->
+                    Box(
+                        modifier = Modifier
+                            .size(
+                                width = if (i == pagerState.currentPage) 22.dp else 8.dp,
+                                height = 8.dp,
+                            )
+                            .clip(CircleShape)
+                            .background(
+                                if (i == pagerState.currentPage) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                            ),
+                    )
+                    if (i < pageCount - 1) Spacer(modifier = Modifier.width(6.dp))
+                }
+            }
+        }
+    }
+}
+
+// 大小海报轮播的一页：5 个位置（左上、左下、中间、右上、右下），
+// 中间大、四角小；海报数不够 5 张时按张数排（见 foldHeroSlotOrder）。
+// 布局：左、右两列小海报，中间一列大海报；小海报两张叠一列
+// （上下各一张），大海报一列占满高度。
+// 尺寸从海报比例算：两列小海报 + 中间大海报，缝 8dp；
+// 5 张：中间大海报宽约 (W + gap * aspect - 2 * gap) / 2；
+// 3 张：左右各 1 列小海报（左列 1 张、右列 1 张，竖向居中）；
+// 2 张：中间大 + 右边 1 张小；1 张：中间 1 张大。
+// 360dp 宽的手机上，中间大海报约 159dp 宽（约 238dp 高），
+// 小海报约 77dp 宽（约 115dp 高）。
+@Composable
+private fun FoldHeroPage(
+    videos: List<Movie.Video>,
+    centerIndex: Int,
+    onCardClick: (Movie.Video) -> Unit,
+    onPosterImage: (Movie.Video, Image) -> Unit,
+) {
+    val count = videos.size
+    val slots = foldHeroSlotOrder(count)
+    // 这一页显示的海报：从 centerIndex 往前数，窗口里的 5 个（或更少）
+    // 位置按 slotOrder 排；窗口每次滑 1 格，海报依次进出。
+    val aspect = EffectsState.config.posterAspectRatio
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        val gap = 8.dp
+        val width = maxWidth
+        // 位置 → 海报：中间位置（slots 里的第 centerSlot 个）放 centerIndex
+        // 那张；其他位置按顺序放它前后那几张（往前、往后轮着进）。
+        // 中间位置在 slot 顺序里的下标：5 张 [左上， 左下， 中间， 右上， 右下]
+        // 是第 2 个；4 张 [左上， 左下， 中间， 右上] 是第 2 个；
+        // 3 张 [左， 中间， 右] 是第 1 个；2 张 [中间， 右] 是第 0 个；
+        // 1 张是第 0 个。
+        val centerSlot = when (slots.size) {
+            5, 4 -> 2
+            3 -> 1
+            else -> 0
+        }
+        val placed = mutableMapOf<Int, Movie.Video>()
+        slots.forEachIndexed { slotPos, slot ->
+            val offset = slotPos - centerSlot
+            val videoIndex = (centerIndex + offset).mod(count)
+            placed[slot] = videos[videoIndex]
+        }
+        // 5 张：左列 [左上， 左下]，中列 [中间]，右列 [右上， 右下]；
+        // 4 张：左列 [左上， 左下]，中列 [中间]，右列 [右上]；
+        // 3 张：左列 [左]，中列 [中间]，右列 [右]；
+        // 2 张：中列 [中间]，右列 [右]；1 张：中列 [中间]。
+        val sideCols = when (slots.size) {
+            5 -> 2
+            4 -> 2
+            3 -> 2
+            2 -> 1
+            else -> 0
+        }
+        val centerW = when (sideCols) {
+            2 -> (width + gap * aspect - 2 * gap) / 2
+            1 -> (width - gap + gap * aspect / 2) / 1.5f
+            else -> width * 0.6f
+        }
+        val centerH = centerW / aspect
+        val smallW = (centerH / 2 - gap / 2) * aspect
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (sideCols == 0) Arrangement.Center else Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 左列小海报（5 张：左上 + 左下；4 张：左上 + 左下；
+            // 3 张：左 1 张竖向居中；2 张：没有左列）。
+            if (sideCols == 2) {
+                val leftSlots = when (slots.size) {
+                    5 -> listOf(0, 1)
+                    4 -> listOf(0, 1)
+                    3 -> listOf(0)
+                    else -> emptyList()
+                }
+                FoldHeroSideColumn(
+                    slots = leftSlots,
+                    placed = placed,
+                    smallW = smallW,
+                    centerH = centerH,
+                    gap = gap,
+                    onCardClick = onCardClick,
+                    onPosterImage = onPosterImage,
+                )
+            }
+            // 中间大海报（永远是 centerIndex 那张）。
+            val centerVideo = placed[slots[centerSlot]]
+            if (centerVideo != null) {
+                FoldHeroMainPoster(
+                    video = centerVideo,
+                    width = centerW,
+                    height = centerH,
+                    onCardClick = onCardClick,
+                    onPosterImage = onPosterImage,
+                )
+            }
+            // 右列小海报（5 张：右上 + 右下；4 张：右上 1 张；
+            // 3 张：右 1 张竖向居中；2 张：右 1 张竖向居中）。
+            if (sideCols >= 1) {
+                val rightSlots = when (slots.size) {
+                    5 -> listOf(3, 4)
+                    4 -> listOf(3)
+                    3 -> listOf(2)
+                    2 -> listOf(1)
+                    else -> emptyList()
+                }
+                FoldHeroSideColumn(
+                    slots = rightSlots,
+                    placed = placed,
+                    smallW = smallW,
+                    centerH = centerH,
+                    gap = gap,
+                    onCardClick = onCardClick,
+                    onPosterImage = onPosterImage,
+                )
+            }
+        }
+    }
+}
+
+// 大小海报轮播的一列小海报：1 张竖向居中，2 张上下叠（缝 8dp）。
+@Composable
+private fun FoldHeroSideColumn(
+    slots: List<Int>,
+    placed: Map<Int, Movie.Video>,
+    smallW: Dp,
+    centerH: Dp,
+    gap: Dp,
+    onCardClick: (Movie.Video) -> Unit,
+    onPosterImage: (Movie.Video, Image) -> Unit,
+) {
+    Column(
+        modifier = Modifier.width(smallW).height(centerH),
+        verticalArrangement = if (slots.size > 1) Arrangement.spacedBy(gap) else Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        slots.forEach { slot ->
+            val video = placed[slot] ?: return@forEach
+            FoldHeroSmallPoster(
+                video = video,
+                width = smallW,
+                onCardClick = onCardClick,
+                onPosterImage = onPosterImage,
+            )
+        }
+    }
+}
+
+// 大小海报轮播的小海报：平的（不斜、不翻书），点进详情。
+@Composable
+private fun FoldHeroSmallPoster(
+    video: Movie.Video,
+    width: Dp,
+    onCardClick: (Movie.Video) -> Unit,
+    onPosterImage: (Movie.Video, Image) -> Unit,
+) {
+    val aspect = EffectsState.config.posterAspectRatio
+    VodPoster(
+        video.name, video.pic,
+        year = video.year, sourceKey = video.sourceKey,
+        tmdbCacheOnly = true, altName = video.en,
+        size = PosterSize.LARGE, warp = true,
+        onImage = { image -> onPosterImage(video, image) },
+        modifier = Modifier
+            .width(width)
+            .aspectRatio(aspect)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onCardClick(video) },
+    )
+}
+
+// 大小海报轮播的中间大海报：平的（不斜、不翻书），下面有标题
+// （CarouselHero 同款：海报底部渐变 + 标题字），点进详情。
+@Composable
+private fun FoldHeroMainPoster(
+    video: Movie.Video,
+    width: Dp,
+    height: Dp,
+    onCardClick: (Movie.Video) -> Unit,
+    onPosterImage: (Movie.Video, Image) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(height)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onCardClick(video) },
+    ) {
+        VodPoster(
+            video.name, video.pic,
+            year = video.year, sourceKey = video.sourceKey,
+            tmdbCacheOnly = true, altName = video.en,
+            size = PosterSize.LARGE, warp = true,
+            onImage = { image -> onPosterImage(video, image) },
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
+                    ),
+                ),
+        )
+        Text(
+            text = video.name ?: "",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            maxLines = 2,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        )
     }
 }

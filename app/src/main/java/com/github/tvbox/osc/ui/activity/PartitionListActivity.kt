@@ -89,7 +89,8 @@ import com.github.tvbox.osc.ui.page.foldGridPoster
 import com.github.tvbox.osc.ui.page.openVodCardOrDetail
 import com.github.tvbox.osc.ui.page.shouldPrefetchNextPage
 import com.github.tvbox.osc.ui.page.wallCameraDistance
-import com.github.tvbox.osc.ui.page.FoldedSinglePoster
+import com.github.tvbox.osc.ui.page.FoldedNPoster
+import com.github.tvbox.osc.ui.page.foldRowMetrics
 import com.github.tvbox.osc.ui.page.SINGLE_COLUMN_WIDTH_FRACTION
 import com.github.tvbox.osc.ui.page.singleColumnPoster
 import com.github.tvbox.osc.ui.page.singleColumnTilt
@@ -365,7 +366,11 @@ private fun VideoGrid(
     val tiltDeg = if (isFold) FOLD_TILT_DEG else GALLERY_TILT_DEG
     val targetGap = if (isFold) 4.dp else 6.dp
     val hSpacing = if (isWall) {
-        wallRowMetrics(maxWidth - 32.dp, gridColumns, tiltDeg, targetGap).second
+        // 折叠用 foldRowMetrics：行间距按最挤的那对（k 之和最大）算，
+        // 保证每对投影缺口都不小于 4dp（影廊还是 wallRowMetrics，
+        // 每张斜得一样多，缺口 6dp）。
+        if (isFold) foldRowMetrics(maxWidth - 32.dp, gridColumns, tiltDeg, targetGap).second
+        else wallRowMetrics(maxWidth - 32.dp, gridColumns, tiltDeg, targetGap).second
     } else {
         12.dp
     }
@@ -373,7 +378,8 @@ private fun VideoGrid(
     if (isGallery && gridColumns == 1) {
         // 影廊 1 列：一次只显示一张大海报，左右自动翻（4 秒翻一张，
         // 和轮播/书一样），也能手动左右滑着翻；不要上下滚动的竖向列表
-        // （一屏两三张大海报、上下滑着看）。折叠 1 列的书不动。
+        // （一屏两三张大海报、上下滑着看）。折叠 1 列是 N 字形三折叠卡片
+        // （见下面 isFold && gridColumns == 1 那支）。
         GallerySingleColumnPager(
             videos = videos,
             onCardClick = onCardClick,
@@ -394,9 +400,9 @@ private fun VideoGrid(
         modifier = Modifier.fillMaxSize(),
     ) {
         if (isFold && gridColumns == 1) {
-            // 折叠 1 列：单张海报对折——一张海报在中间对折（左右两半
-            // 在折痕处折出 ±20°，像一张折起来的卡片）；自动翻页在轮播
-            // 顶部，这里是竖向滚动的列表、没有自动翻页。
+            // 折叠 1 列：N 字形三折叠——单张海报竖切三条（左平、中斜、
+            // 右平，两条折痕处各有一根铰链销）；自动翻页在轮播顶部，
+            // 这里是竖向滚动的列表、没有自动翻页。
             // 海报宽度收一半居中（和影廊 1 列列表一样），别满宽，
             // 不然一张竖向占大半屏、一屏只能看一张。
             itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { _, video ->
@@ -404,7 +410,7 @@ private fun VideoGrid(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FoldedSinglePoster(
+                    FoldedNPoster(
                         video = video,
                         onCardClick = { onCardClick(video) },
                         onCardLongClick = { onCardLongClick(video) },
