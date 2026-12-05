@@ -1043,8 +1043,8 @@ object ControlThemeStore {
         bump()
     }
 
-    /** 首页底部导航默认键（与 MainScreen.AppTab 一一对应；1.85：novel 是动作位，点按直进 Legado，不占 pager 页；1.87：following 紧跟 novel 之后，第 3 位；音乐 music 在首页之后第 2 位，用户 2026-12-04 定；海阔 miniapp 在设置之前，用户 2026-12-05 定）。 */
-    val DEFAULT_HOME_NAV_KEYS: List<String> = listOf("home", "music", "novel", "following", "records", "miniapp", "settings")
+    /** 首页底部导航默认键（与 MainScreen.AppTab 一一对应；1.85：novel 是动作位，点按直进 Legado，不占 pager 页；1.87：following 紧跟 novel 之后，第 3 位；音乐 music 在首页之后第 2 位，用户 2026-12-04 定）。 */
+    val DEFAULT_HOME_NAV_KEYS: List<String> = listOf("home", "music", "novel", "following", "records", "settings")
 
     /** 音乐页底部操作默认键（与 MusicBottomActions 五段一一对应）。 */
     val DEFAULT_MUSIC_BOTTOM_IDS: List<String> = listOf(
@@ -1072,12 +1072,6 @@ object ControlThemeStore {
         if ("music" !in stored && "music" in ordered) {
             ordered.remove("music")
             ordered.add(DEFAULT_HOME_NAV_KEYS.indexOf("music"), "music")
-        }
-        // 海阔：miniapp 是新增键——以前存过的顺序里没有它，orderedIds 会把它追加到
-        // 末尾；按默认位置（设置之前）插进去，老用户升级也一样。
-        if ("miniapp" !in stored && "miniapp" in ordered) {
-            ordered.remove("miniapp")
-            ordered.add(DEFAULT_HOME_NAV_KEYS.indexOf("miniapp"), "miniapp")
         }
         // 1.87：网页源（following）紧跟阅读之后（第 3 位）——存过的旧顺序是
         // home/novel/records/following，把 following 挪到 novel 后面。

@@ -87,7 +87,6 @@ import com.github.avbox.osc.novel.LegadoEntry
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.ui.activity.BrowserActivity
-import com.github.tvbox.osc.ui.activity.ConfigManageActivity
 import com.github.tvbox.osc.ui.activity.LivePlayActivity
 import com.github.tvbox.osc.ui.components.AVBoxAlertDialog
 import com.github.tvbox.osc.ui.components.ControlButton
@@ -143,9 +142,6 @@ private enum class AppTab(@StringRes val labelRes: Int, @DrawableRes val icon: I
     NOVEL(R.string.reading_tab, R.drawable.ic_config_reading),
     WEB(R.string.tab_web, R.drawable.ic_web_source),
     RECORDS(R.string.tab_records, R.drawable.ic_tab_records),
-    // 海阔：底部导航加小程序（用户 2026-12-05 定）：设置前面，点一下直进小程序配置页，
-    // 不占 pager 页（pagerTabs 把它和阅读一起过滤掉），选中态永远不落在它身上。
-    MINIAPP(R.string.miniapp_tab, R.drawable.ic_config_miniapp),
     SETTINGS(R.string.tab_mine, R.drawable.ic_tab_mine),
 }
 
@@ -156,7 +152,6 @@ private fun navKey(tab: AppTab): String = when (tab) {
     AppTab.NOVEL -> "novel"
     AppTab.RECORDS -> "records"
     AppTab.WEB -> "following"
-    AppTab.MINIAPP -> "miniapp"
     AppTab.SETTINGS -> "settings"
 }
 
@@ -233,8 +228,8 @@ private fun MainContent() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // 1.85：阅读不占 pager 页（WenCore 同款 pagerTabs）：pager 只翻 5 个真页面，
-    // 底部栏照常显示 8 个（含阅读、海阔），点阅读直接起 Legado，点海阔直进小程序配置页。
-    val pagerTabs = AppTab.entries.filter { it != AppTab.NOVEL && it != AppTab.MINIAPP }
+    // 底部栏照常显示 6 个（含阅读），点阅读直接起 Legado。
+    val pagerTabs = AppTab.entries.filter { it != AppTab.NOVEL }
     val pagerState = rememberPagerState(pageCount = { pagerTabs.size })
     val homeViewModel: HomeViewModel = viewModel()
 
@@ -307,8 +302,6 @@ private fun MainContent() {
     // 1.85：底部 📖 点按：直接进 Legado 书架（进阅读前 LegadoEntry 先补调
     // DefaultData.upVersion() 导入 4 个默认订阅源，含源仓库）。
     val openNovel: () -> Unit = { LegadoEntry.start(context) }
-    // 海阔：点按直进小程序配置页（ConfigManageActivity 直开小程序 tab，粘贴海阔云码导入）。
-    val openMiniApp: () -> Unit = { ConfigManageActivity.startMiniApp(context) }
     val openWebTab: () -> Unit = remember(homeSource) {
         {
             val source = homeSource
@@ -514,8 +507,7 @@ private fun MainContent() {
                                     )
                                 }
                                 // 1.85：阅读不占 pager 页，选中态不落在它身上；点按直进 Legado。
-                                // 海阔同款：不占 pager 页，选中态不落在它身上；点按直进小程序配置页。
-                                val selected = tab != AppTab.NOVEL && tab != AppTab.MINIAPP &&
+                                val selected = tab != AppTab.NOVEL &&
                                     pagerState.targetPage == pagerTabs.indexOf(tab)
                                 ShortNavigationBarItem(
                                     // 3.25：导航项整体往下 2dp（首页选中图标不再贴着上沿），
@@ -525,7 +517,6 @@ private fun MainContent() {
                                     onClick = {
                                         if (tab == AppTab.WEB) openWebTab()
                                         else if (tab == AppTab.NOVEL) openNovel()
-                                        else if (tab == AppTab.MINIAPP) openMiniApp()
                                         else selectTab(pagerTabs.indexOf(tab))
                                     },
                                     icon = {
@@ -648,7 +639,6 @@ private fun MainContent() {
                                 AppTab.HOME -> HomePage(homeViewModel, pageContentPadding)
                                 AppTab.MUSIC -> MusicHomePage(pageContentPadding)
                                 AppTab.NOVEL -> Unit // 1.85：阅读不占 pager 页，永远走不到这。
-                                AppTab.MINIAPP -> Unit // 海阔不占 pager 页，永远走不到这。
                                 AppTab.RECORDS -> RecordsPage(contentPadding = pageContentPadding)
                                 AppTab.WEB -> WebTabRedirect(
                                     // 修复：只有真正停在网页页才打开浏览器。之前只看 currentPage，
@@ -733,7 +723,6 @@ private fun MainContent() {
                             val tab = AppTab.entries[index]
                             if (tab == AppTab.WEB) openWebTab()
                             else if (tab == AppTab.NOVEL) openNovel()
-                            else if (tab == AppTab.MINIAPP) openMiniApp()
                             else selectTab(pagerTabs.indexOf(tab))
                         },
                         tabs = orderedGlassTabs,
@@ -792,13 +781,11 @@ private fun MainContent() {
                             }
                             NavigationRailItem(
                                 // 1.85：阅读不占 pager 页，选中态不落在它身上；点按直进 Legado。
-                                // 海阔同款：不占 pager 页，选中态不落在它身上；点按直进小程序配置页。
-                                selected = tab != AppTab.NOVEL && tab != AppTab.MINIAPP &&
+                                selected = tab != AppTab.NOVEL &&
                                     pagerState.currentPage == pagerTabs.indexOf(tab),
                                 onClick = {
                                     if (tab == AppTab.WEB) openWebTab()
                                     else if (tab == AppTab.NOVEL) openNovel()
-                                    else if (tab == AppTab.MINIAPP) openMiniApp()
                                     else selectTab(pagerTabs.indexOf(tab))
                                 },
                                 icon = {
