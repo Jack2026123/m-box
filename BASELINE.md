@@ -7,9 +7,19 @@
 
 | 分支 | 版本 | versionCode | 提交 | 构建 run | 状态 |
 |------|------|------------|------|----------|------|
-| main | 2.03 | 387 | `c027e1f3` | run 47534518088 | 画面参数接真实管线，2026-12-05 |
+| main | 2.03 | 387 | `75ed87ef` | run 47536043444 | 返回退出一定停播（点播+直播），2026-12-05 |
 
 ## 已验收基线
+
+### v2.03（返回退出一定停播：点播返回键同步停播 + 已暂停也真停 + 直播退出也同步停播）
+
+- 提交：`b4fcc611`（返回退出播放页一定停播：返回键同步停播，stop() 已暂停时也真停）+ `75ed87ef`（直播退出也立即停播：返回键走 closeLivePlayer，不等 onDestroy）
+- 构建：run 47536043444，SUCCEEDED（b4fcc611 的 run 47534846726 同样 SUCCEEDED，APK 被本版覆盖）
+- APK：`AVBox_v2.03_arm64-v8a.apk`，64,102,217 字节
+- SHA-256：`88a1af69b808d5a57463c924795b20d701264a2ab6e324e420b13f8617371b65`
+- 证书：key1（同上）
+- 内容：Mike 报点影片播放、按返回退出播放页，有时候视频还在后台继续播（声音还在），不是每次都这样；又明确规则：返回首页、返回筛选/分类页、退出详情页，三种情况都要停播，不管哪条路径、哪个内核、点播还是直播。根因（只修停播路径，播放本身没动）：1）详情页竖屏返回键只设 mExitingPreview=true 就 finish()，不立刻停播；PlayContainer.hostPause() 在退出预览时故意跳过暂停，停播全靠 onDestroy → releasePlayContainer() → hostDestroy() → engine.detach() 兜底。2）这条兜底不保证走得到：PlaybackEngine.detach() 在引擎已被别的页面重新接管（attachedPage() != page，Android 先跑新页 onResume、后跑旧页 onDestroy，中间窗口里 reattachIfOwnedByOther() 会把引擎接走）或 liveMode 时直接 return、不停播；onDestroy 本身也可能滞后。3）PlaybackService.stopPlaybackSession() 只释放 media session/通知/锁，不暂停、不停引擎；引擎留在前台服务里活着（空闲释放 60 秒，内核预热开着时还被压住），声音就继续。4）FongmiKernelPlayer.stop() 在 lastReportedState == PAUSED 时直接 return false、不真停——detach() 跑到了也只剩“暂停但活着”的内核，之后还能被恢复。5）直播同款：LivePlayActivity 返回键只设 exitingLivePlay=true 就 finish()，onPause 在退出直播时跳过暂停，停播全靠 onDestroy → exitLive()；liveMode 已被点播接管时 exitLive() 直接 return、不释放。修法（只改这两条停播路径）：1）DetailActivity.kt 竖屏返回分支：finish() 前先调 container?.stopForExitFullscreen()（顶部 X 本来就用的同一套：有 claimed playback 时暂停 + 停内核 + 停音乐会话 + 清 ownedPlaybackKey），返回键同步停播，不再等 onDestroy。2）FongmiKernelPlayer.kt stop()：删掉 PAUSED 时 return false 的早退，stop() 一律真停内核（调用方全是退出/切换路径：MiniApp 退出、引擎 detach、内容切换、退出全屏）。3）LivePlayActivity.kt 返回键退出分支：改走 closeLivePlayer()（exitingLivePlay=true + releasePlayerKernel() + finish()），退出直播页同步释放内核，不再等 onDestroy → exitLive()。不动：播放本身、内核选择、音乐转交（handOffToMusicPlayer() 的音频内容故意继续播，不停）、详情页内切集（backToPreviousTarget() 是页内换片，不是退出）、全屏退出先转竖屏（本来就继续播）、主题、折叠、导航、搜索、音乐、阅读、画面参数。注意：云端没法真机听声音，Mike 手机上多试几次为准。
+- 交付：2026-12-05
 
 ### v2.03（画面参数接真实管线：预设/Anime4K/锐度真的改画面，不再无故报不支持）
 
