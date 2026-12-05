@@ -306,6 +306,8 @@ private fun CarouselHero(
                     sourceKey = video.sourceKey,
                     tmdbCacheOnly = true,
                     altName = video.en,
+                    warp = true,
+                    effects = wallPosterEffects(),
                     onImage = { image ->
                         val pic = video.pic
                         if (!HomeBackdrop.has(pic)) {
@@ -942,6 +944,7 @@ private fun FoldHeroWindmillPoster(
             year = video.year, sourceKey = video.sourceKey,
             tmdbCacheOnly = true, altName = video.en,
             size = PosterSize.LARGE, warp = true,
+            effects = wallPosterEffects(),
             onImage = onPosterImage?.let { handler ->
                 { image: Image -> handler(video, image) }
             },

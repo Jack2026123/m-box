@@ -89,6 +89,8 @@ import com.github.tvbox.osc.ui.page.foldGridPoster
 import com.github.tvbox.osc.ui.page.openVodCardOrDetail
 import com.github.tvbox.osc.ui.page.shouldPrefetchNextPage
 import com.github.tvbox.osc.ui.page.wallCameraDistance
+import com.github.tvbox.osc.ui.page.wallPosterEffects
+import com.github.tvbox.osc.ui.page.wallTiltScale
 import com.github.tvbox.osc.ui.page.foldRowMetrics
 import com.github.tvbox.osc.ui.page.SINGLE_COLUMN_WIDTH_FRACTION
 import com.github.tvbox.osc.ui.page.singleColumnPoster
@@ -362,7 +364,11 @@ private fun VideoGrid(
         minColumns = 3,
     )
     val cameraDistance = if (isFold) foldCameraDistance() else wallCameraDistance()
-    val tiltDeg = if (isFold) FOLD_TILT_DEG else GALLERY_TILT_DEG
+    // 曲面/悬浮立体接线：列表页海报读卡片组（主题设置里调的就是卡片组）；
+    // 折角跟曲面走（关 = 现在的角度原样）。
+    val tiltScale = wallTiltScale()
+    val tiltDeg = (if (isFold) FOLD_TILT_DEG else GALLERY_TILT_DEG) * tiltScale
+    val wallFx = wallPosterEffects()
     val targetGap = if (isFold) 10.dp else 6.dp
     val hSpacing = if (isWall) {
         // 折叠用 foldRowMetrics：行间距按最挤的那对（k 之和最大）算，
@@ -415,10 +421,11 @@ private fun VideoGrid(
                         onClick = { onCardClick(video) },
                         onLongClick = { onCardLongClick(video) },
                         style = VodCardStyle.Stacked,
+                        effects = wallFx,
                         modifier = Modifier.fillMaxWidth(SINGLE_COLUMN_WIDTH_FRACTION)
                             .let {
-                                if (isFold) it.foldGridPoster(index, gridColumns, cameraDistance)
-                                else it.singleColumnPoster(singleColumnTilt(index), cameraDistance)
+                                if (isFold) it.foldGridPoster(index, gridColumns, cameraDistance, tiltDeg)
+                                else it.singleColumnPoster(singleColumnTilt(index) * tiltScale, cameraDistance)
                             },
                     )
                 }
@@ -428,9 +435,10 @@ private fun VideoGrid(
                     onClick = { onCardClick(video) },
                     onLongClick = { onCardLongClick(video) },
                     style = VodCardStyle.Stacked,
+                    effects = wallFx,
                     modifier = when {
-                        isFold -> Modifier.foldGridPoster(index, gridColumns, cameraDistance)
-                        isGallery -> Modifier.wallPoster(index % gridColumns, gridColumns, index, cameraDistance)
+                        isFold -> Modifier.foldGridPoster(index, gridColumns, cameraDistance, tiltDeg)
+                        isGallery -> Modifier.wallPoster(index % gridColumns, gridColumns, index, cameraDistance, tiltDeg)
                         else -> Modifier
                     },
                 )
@@ -538,8 +546,9 @@ private fun GallerySingleColumnPager(
                     onClick = { onCardClick(video) },
                     onLongClick = { onCardLongClick(video) },
                     style = VodCardStyle.Stacked,
+                    effects = wallPosterEffects(),
                     modifier = Modifier.fillMaxWidth()
-                        .singleColumnPoster(singleColumnTilt(page), cameraDistance),
+                        .singleColumnPoster(singleColumnTilt(page) * wallTiltScale(), cameraDistance),
                 )
             }
         }

@@ -273,6 +273,14 @@ fun controlSurfaceModifier(
             scaleY = selScale
         }
     }
+    // 3.15 浮雕补画：接管的海报在总开关开时 PressableCard 会跳过原浮雕
+    // （suppressRelief），而这里原来也不画浮雕，所以卡片组浮雕开关对首页
+    // 海报完全没反应。卡片组浮雕开着时在这里补画一道（只画 POSTER 种；
+    // 总开关关时本函数早已返回空，不会和 PressableCard 自己的那道重叠；
+    // 列表页/轮播不走这里，浮雕仍由 PressableCard 自己画）。
+    if (kind == ControlElementKind.POSTER && elementFx.reliefMagnitude > 0f) {
+        result = result.fxCardShadow(shape, crispRim = true, effects = elementFx)
+    }
     return result
 }
 

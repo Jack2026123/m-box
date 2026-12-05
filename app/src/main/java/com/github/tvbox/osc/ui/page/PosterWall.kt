@@ -19,8 +19,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.Image
 import com.github.tvbox.osc.bean.Movie
+import com.github.tvbox.osc.ui.components.ControlElementKind
 import com.github.tvbox.osc.ui.components.VodCard
 import com.github.tvbox.osc.ui.components.VodCardStyle
+import com.github.tvbox.osc.ui.components.resolveElementEffects
+import com.github.tvbox.osc.ui.theme.EffectsConfig
 import kotlin.math.PI
 import kotlin.math.cos
 
@@ -65,6 +68,22 @@ const val SINGLE_COLUMN_TILT_DEG = 14f
 // 15° 左右歪得轻、折的感觉还在）；透视 2.5×密度（比影廊的 4×
 // 更强，补立体感）。
 const val FOLD_TILT_DEG = 15f
+
+// 曲面/悬浮立体接线（3.15）：墙面与列表页海报读卡片组的曲面/浮雕——
+// 主题设置里调的就是卡片组；总开关关/种类不在范围时 resolveElementEffects
+// 回落全局，和首页海报行同一份值。elementId 只用来定种类
+// （resolveUserKind 不看 id），墙面行级读数没有单张海报的 id，走这个固定 id。
+@Composable
+fun wallPosterEffects(): EffectsConfig =
+    resolveElementEffects("poster_wall", ControlElementKind.POSTER)
+
+// 墙面折角倍率：曲面开关关 = 1.0（现在的角度原样）；
+// 开 = 1 + 0.5 × 曲率 magnitude（滑杆 100 → 1.5 倍，200 → 2 倍）。
+// 折角变了缺口算法也跟着变（foldRowMetrics/wallRowMetrics/foldGapAfter
+// 都拿 tiltDeg 当参数），缝还是保得住。
+@Composable
+fun wallTiltScale(): Float =
+    1f + 0.5f * wallPosterEffects().curvatureMagnitude
 
 // 对称折角：第 col 列（共 columns 列）的 rotationY；中间朝前、两边向内折，
 // 最外侧为 ±tiltDeg；1 列时只有一块面板，朝前（0°）。
@@ -161,8 +180,8 @@ fun foldCameraDistance(): Float = 2.5f * LocalDensity.current.density
 // （index 奇数位下沉 36px 且缩到 0.94，更远）+ 小圆角
 // （8dp，别盖住海报画面）。每张海报处在明显不同的前后深度上，
 // 像墙上挂着的一幅幅画、有深有浅。
-fun Modifier.wallPoster(col: Int, columns: Int, index: Int, cameraDistance: Float): Modifier {
-    val rotationY = foldAngle(col, columns, GALLERY_TILT_DEG)
+fun Modifier.wallPoster(col: Int, columns: Int, index: Int, cameraDistance: Float, tiltDeg: Float = GALLERY_TILT_DEG): Modifier {
+    val rotationY = foldAngle(col, columns, tiltDeg)
     val far = index % 2 != 0
     val translationY = if (far) GALLERY_SINK_PX else 0f
     val scale = if (far) GALLERY_FAR_SCALE else 1f
@@ -183,8 +202,8 @@ fun Modifier.wallPoster(col: Int, columns: Int, index: Int, cameraDistance: Floa
 // 注意 clip 在 graphicsLayer 外面（先裁、后转）：转出来的海报被裁在自己
 // 那个框里，朝前的边再怎么被透视放大也伸不到旁边那张上去——布局上的缝
 // 就是视觉上的缝的下限，缝先保证了，才谈别的。不要把 clip 移回里面。
-fun Modifier.foldPoster(col: Int, columns: Int, row: Int, cameraDistance: Float): Modifier {
-    val rotationY = foldStyleAngle(col, columns, FOLD_TILT_DEG)
+fun Modifier.foldPoster(col: Int, columns: Int, row: Int, cameraDistance: Float, tiltDeg: Float = FOLD_TILT_DEG): Modifier {
+    val rotationY = foldStyleAngle(col, columns, tiltDeg)
     return this
         .clip(RoundedCornerShape(8.dp))
         .graphicsLayer {
@@ -194,8 +213,8 @@ fun Modifier.foldPoster(col: Int, columns: Int, row: Int, cameraDistance: Float)
 }
 
 // 折叠单张海报的墙面姿态（单排行，分类行用）：只有横向折叠，没有纵向折；不下沉。
-fun Modifier.foldPosterRow(col: Int, columns: Int, cameraDistance: Float): Modifier {
-    val rotationY = foldStyleAngle(col, columns, FOLD_TILT_DEG)
+fun Modifier.foldPosterRow(col: Int, columns: Int, cameraDistance: Float, tiltDeg: Float = FOLD_TILT_DEG): Modifier {
+    val rotationY = foldStyleAngle(col, columns, tiltDeg)
     // clip 在 graphicsLayer 外面：转出来的海报不出自己那个框，缝才保得住（见 foldPoster）。
     return this
         .clip(RoundedCornerShape(8.dp))
@@ -207,9 +226,9 @@ fun Modifier.foldPosterRow(col: Int, columns: Int, cameraDistance: Float): Modif
 
 // 折叠单张海报的墙面姿态（列表页网格用）：只有横向三折叠，
 // 不做纵向折（各行不再交替往反方向折，整页看着干净、不乱）；不下沉。
-fun Modifier.foldGridPoster(index: Int, columns: Int, cameraDistance: Float): Modifier {
+fun Modifier.foldGridPoster(index: Int, columns: Int, cameraDistance: Float, tiltDeg: Float = FOLD_TILT_DEG): Modifier {
     val col = index % columns
-    val rotationY = foldStyleAngle(col, columns, FOLD_TILT_DEG)
+    val rotationY = foldStyleAngle(col, columns, tiltDeg)
     // clip 在 graphicsLayer 外面：转出来的海报不出自己那个框，缝才保得住（见 foldPoster）。
     return this
         .clip(RoundedCornerShape(8.dp))
@@ -261,7 +280,10 @@ fun PosterWallPage(
     pageIndex: Int = 0,
 ) {
     val cameraDistance = if (fold) foldCameraDistance() else wallCameraDistance()
-    val tiltDeg = if (fold) FOLD_TILT_DEG else GALLERY_TILT_DEG
+    // 曲面接线：折角跟卡片组曲面走（关 = 现在的角度原样）。
+    val tiltScale = wallTiltScale()
+    val tiltDeg = (if (fold) FOLD_TILT_DEG else GALLERY_TILT_DEG) * tiltScale
+    val wallFx = wallPosterEffects()
     val targetGap = if (fold) 10.dp else 6.dp
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val cols = columns.coerceIn(1, 4)
@@ -285,6 +307,7 @@ fun PosterWallPage(
                             onLongClick = { onCardLongClick(video) },
                             modifier = Modifier.fillMaxWidth(),
                             style = VodCardStyle.Stacked,
+                            effects = wallFx,
                             onPosterImage = onPosterImage?.let { handler ->
                                 { image: Image -> handler(video, image) }
                             },
@@ -311,8 +334,9 @@ fun PosterWallPage(
                             onClick = { onCardClick(video) },
                             onLongClick = { onCardLongClick(video) },
                             modifier = Modifier.fillMaxWidth()
-                                .singleColumnPoster(singleColumnTilt(pageIndex), cameraDistance),
+                                .singleColumnPoster(singleColumnTilt(pageIndex) * tiltScale, cameraDistance),
                             style = VodCardStyle.Stacked,
+                            effects = wallFx,
                             onPosterImage = onPosterImage?.let { handler ->
                                 { image: Image -> handler(video, image) }
                             },
@@ -344,6 +368,8 @@ fun PosterWallPage(
                 onCardLongClick = onCardLongClick,
                 onPosterImage = onPosterImage,
                 fold = fold,
+                tiltDeg = tiltDeg,
+                effects = wallFx,
             )
             if (videos.size > cols) {
                 WallRow(
@@ -359,6 +385,8 @@ fun PosterWallPage(
                     onPosterImage = onPosterImage,
                     modifier = Modifier.padding(top = if (fold) 12.dp else 6.dp),
                     fold = fold,
+                    tiltDeg = tiltDeg,
+                    effects = wallFx,
                 )
             }
         }
@@ -379,6 +407,8 @@ private fun WallRow(
     onPosterImage: ((Movie.Video, Image) -> Unit)?,
     modifier: Modifier = Modifier,
     fold: Boolean = false,
+    tiltDeg: Float = FOLD_TILT_DEG,
+    effects: EffectsConfig? = null,
 ) {
     // 折叠不用统一的 spacedBy：每对海报的投影缺口要单独补齐
     // （中间那对斜得少、收进少，不补就贴上），所以每张海报后面
@@ -397,16 +427,17 @@ private fun WallRow(
                 modifier = Modifier
                     .width(cardWidth)
                     .let {
-                        if (fold) it.foldPoster(i, columns, row, cameraDistance)
-                        else it.wallPoster(i, columns, index, cameraDistance)
+                        if (fold) it.foldPoster(i, columns, row, cameraDistance, tiltDeg)
+                        else it.wallPoster(i, columns, index, cameraDistance, tiltDeg)
                     }
                     // 折叠：每张海报后面垫上它那对的补齐量（最后一张不用垫，
                     // 后面没有海报了）；影廊不用垫。
                     .let {
-                        if (fold && i < videos.size - 1) it.padding(end = foldGapAfter(i, columns, cardWidth, FOLD_TILT_DEG, 10.dp))
+                        if (fold && i < videos.size - 1) it.padding(end = foldGapAfter(i, columns, cardWidth, tiltDeg, 10.dp))
                         else it
                     },
                 style = VodCardStyle.Stacked,
+                effects = effects,
                 onPosterImage = onPosterImage?.let { handler ->
                     { image: Image -> handler(video, image) }
                 },

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import com.github.tvbox.osc.ui.theme.ControlThemeStore
+import com.github.tvbox.osc.ui.theme.EffectsConfig
 import com.github.tvbox.osc.ui.theme.EffectsState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +49,9 @@ fun VodCard(
     // 与 posterSurfaceModifier 用同一个 id）；null = 不接长按（其他调用处）。
     // 只在 Stacked 样式里用——标题字在 PressableCard 外面，长按它不碰海报图。
     posterElementId: String? = null,
+    // 3.15：直接传解析后的配置（墙面/列表页行级读数用：没有单张海报的
+    // elementId 时走这里，读卡片组值）；null = 老路（有 id 按 id 解析，无 id 走全局）。
+    effects: EffectsConfig? = null,
 ) {
     // 3.10：单元素浮雕 / 曲面 / 光感覆盖的唯一解析点（海报）：posterElementId
     // 非空时按它解析（与 posterSurfaceModifier 同一个 id）；Overlay 与无 id
@@ -56,7 +60,7 @@ fun VodCard(
     // 首页 Stacked 接管海报（controlThemeManaged）总开关开时 PressableCard
     // 仍跳过 fxCardShadow——浮雕 / 光感覆盖在那条路下没有画的地方，见回报；
     // 曲面覆盖照常走 VodPoster。
-    val posterEffects = if (posterElementId != null) {
+    val posterEffects = effects ?: if (posterElementId != null) {
         resolveElementEffects(posterElementId, ControlElementKind.POSTER)
     } else {
         null

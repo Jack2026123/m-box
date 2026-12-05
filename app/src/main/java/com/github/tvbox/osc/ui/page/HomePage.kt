@@ -799,6 +799,9 @@ internal fun PartitionSection(
                 // 每对海报之间都有 10dp 缝（先保证缝，海报可以收窄，缝不能省；缝里不放铰链销）。
                 val cameraDistance = if (foldWall) foldCameraDistance() else wallCameraDistance()
                 val wallCols = wallColumns.coerceIn(1, 4)
+                // 曲面接线：折角跟卡片组曲面走（关 = 现在的角度原样）。
+                val tiltScale = wallTiltScale()
+                val rowTiltDeg = (if (foldWall) FOLD_TILT_DEG else GALLERY_TILT_DEG) * tiltScale
                 val rowContent: LazyListScope.(Dp) -> Unit = { effectiveWidth ->
                     itemsIndexed(videos) { index, video ->
                         // 3.07 百变控件：海报卡只套表面外观（kind=POSTER，id=内容 id，
@@ -819,9 +822,9 @@ internal fun PartitionSection(
                                 onLongClick = { onCardLongClick(video) },
                                 modifier = Modifier.width(effectiveWidth).let {
                                     when {
-                                        foldWall -> it.foldPosterRow(index % wallCols, wallCols, cameraDistance)
-                                        wallCols == 1 && posterWall -> it.singleColumnPoster(singleColumnTilt(index), cameraDistance)
-                                        posterWall -> it.wallPoster(index % wallCols, wallCols, index, cameraDistance)
+                                        foldWall -> it.foldPosterRow(index % wallCols, wallCols, cameraDistance, rowTiltDeg)
+                                        wallCols == 1 && posterWall -> it.singleColumnPoster(singleColumnTilt(index) * tiltScale, cameraDistance)
+                                        posterWall -> it.wallPoster(index % wallCols, wallCols, index, cameraDistance, rowTiltDeg)
                                         else -> it
                                     }
                                 }
@@ -831,7 +834,7 @@ internal fun PartitionSection(
                                 // 1 列不用垫（行间距就是 4dp）。
                                 .let {
                                     if (foldWall && wallCols > 1 && index < videos.size - 1)
-                                        it.padding(end = foldGapAfter(index % wallCols, wallCols, effectiveWidth, FOLD_TILT_DEG, 10.dp))
+                                        it.padding(end = foldGapAfter(index % wallCols, wallCols, effectiveWidth, rowTiltDeg, 10.dp))
                                     else it
                                 },
                                 posterSurfaceModifier = controlSurfaceModifier(posterId, ControlElementKind.POSTER),
@@ -856,7 +859,7 @@ internal fun PartitionSection(
                     // 1 列：一排一张大海报，卡片宽 = 内容宽的一半（别满宽，
                     // 不然一张竖向占大半屏），影廊轻微倾斜 ±14° 交替；
                     // 折叠 1 列是正常海报（平的，统一山谷形，单列就是平的）。
-                    val tiltDeg = if (foldWall) FOLD_TILT_DEG else GALLERY_TILT_DEG
+                    val tiltDeg = rowTiltDeg
                     val targetGap = if (foldWall) 10.dp else 6.dp
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                         val rowCardWidth = if (wallCols == 1) {
@@ -864,7 +867,7 @@ internal fun PartitionSection(
                         } else {
                             cardWidth
                         }
-                        val spacingTilt = if (wallCols == 1) SINGLE_COLUMN_TILT_DEG else tiltDeg
+                        val spacingTilt = if (wallCols == 1) SINGLE_COLUMN_TILT_DEG * tiltScale else tiltDeg
                         // 折叠多列：不用统一的 spacedBy（每对的投影缺口要单独补齐），
                         // 行间距设成 0，缝靠每张海报后面的 foldGapAfter 垫；
                         // 折叠 1 列：平的海报，行间距就是 4dp；
