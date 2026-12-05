@@ -357,8 +357,10 @@ class LivePlayActivity : BaseActivity() {
                     fullScreen -> applyFullscreen(false)
                     isBackState -> catchupController.backToLiveFromEpg()
                     else -> {
-                        exitingLivePlay = true
-                        finish()
+                        // 退出直播页立即停播：不要等 onDestroy → exitLive，
+                        // onPause 在退出直播时跳过暂停，exitLive 又可能因
+                        // liveMode 已被点播接管而直接返回，都会让声音留在后台。
+                        closeLivePlayer()
                     }
                 }
             }
