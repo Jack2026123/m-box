@@ -513,7 +513,9 @@ class FongmiKernelPlayer(
 
     override fun stop(): Boolean {
         val current = manager ?: return false
-        if (lastReportedState == PlayState.PAUSED) return false
+        // 停播必须真停：之前已暂停时直接返回 false，detach 里
+        // pause() → stop() 的顺序就只剩暂停、内核一直留在
+        // service 里待命，之后任何一次 resume 又会把声音带回来。
         current.stop()
         setState(PlayState.IDLE)
         return true

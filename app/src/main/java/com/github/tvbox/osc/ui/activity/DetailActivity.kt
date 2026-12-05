@@ -214,6 +214,10 @@ class DetailActivity : BaseActivity(), PageHost {
                     }
                     container?.setPlayTitle(false)
                     container?.setExitingPreview(true)
+                    // 返回退出播放页时立即停播：不要等 onDestroy → detach，
+                    // hostPause 在退出预览时跳过暂停，detach 又可能因
+                    // 引擎被别的页接管而直接返回，都会让声音留在后台。
+                    container?.stopForExitFullscreen()
                     finish()
                 }
             }
