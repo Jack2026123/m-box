@@ -7,9 +7,20 @@
 
 | 分支 | 版本 | versionCode | 提交 | 构建 run | 状态 |
 |------|------|------------|------|----------|------|
-| main | 2.03 | 387 | `39e95462` | run 47531546201 | 立体暗面调淡 + 占位图也受控，2026-12-05 |
+| main | 2.03 | 387 | `c027e1f3` | run 47534518088 | 画面参数接真实管线，2026-12-05 |
 
 ## 已验收基线
+
+### v2.03（画面参数接真实管线：预设/Anime4K/锐度真的改画面，不再无故报不支持）
+
+- 提交：`40b75369`（画面参数接真实管线：FongmiKernelPlayer.applyVideoEffects 推 ExoPlayer.setVideoEffects / MPV 均衡器；isPictureEffectsActive 读真实状态；PictureEffects.onPrepare/push 在 MPV 下重推）+ `c027e1f3`（构建修复：补 import androidx.media3.common.Effect）
+- 构建：run 47534518088，SUCCEEDED（40b75369 的 run 47533866849 编译失败：FongmiKernelPlayer.kt 缺 Effect import，已在 c027e1f3 补上）
+- APK：`AVBox_v2.03_arm64-v8a.apk`，64,102,217 字节
+- SHA-256：`a851bb8184d6bd7ec0f4e5d28228377fbc3ae94a78f43518309b1f4283ed44b2`
+- 证书：key1（同上）
+- 内容：播放器“更多”里画面参数一直报“当前解码方式不支持画面参数”——根因是 FongmiKernelPlayer.applyVideoEffects 是空实现、isPictureEffectsActive 写死 false，AVBox 的画面参数（PictureEffects，HawkConfig.PICTURE_* 预设/Anime4K/锐度）和 fongmi 层真正能生效的管线（ExoPlayerEffect/MpvPlayerEffect）是两套系统、没接上。修法（只改画面参数对接）：1）applyVideoEffects 真推到底层：EXO 调 ExoPlayer.setVideoEffects(effects)，MPV 把当前 profile 转成 VideoEffectProfile.custom（饱和/对比/亮度/锐度/阴影/伽马/色相/色温）调 MpvVideoEffectController，走均衡器；空列表清掉（EXO 空列表，MPV 均衡器 DEFAULT）。2）isPictureEffectsActive 读真实状态：只有特效推上去且底层报告 VIDEO_EFFECTS_SUPPORTED 才算生效。3）redrawVideoFrame/attachPlayer（内核切换重建后）重推上次的特效，release 时清标志；PictureEffects.onPrepare 总推一次（切回原始时 MPV 均衡器清掉），push 在 MPV 会话开着时重推（均衡器不可 live 改，EXO 的 GlEffect 可 live 改、仍走重绘路径）。4）三种不支持的判断原样保留：隧道开着（提示“关闭隧道并重新起播后生效”）、HDR 片源、解码真的不支持（DRM、MPV 杜比视界直通、渲染器不支持）。限制：MPV 没有 Anime4K（fongmi 的 MPV 路径也没有），MPV 上预设/锐度走均衡器、Anime4K 不生效；EXO（默认解码）全支持。其他播放逻辑、主题、折叠、导航、搜索、音乐、阅读都没动。注意：云端没法真机看画面效果，Mike 手机上看实物为准。
+- 交付：2026-12-05
+
 
 ### v2.03（立体暗面调淡 + 占位图也受控：DOME 暗面 0.22→0.12、刻面暗面 0.25→0.14；曲面成球时立体只在图片到手时跳）
 
