@@ -63,6 +63,8 @@ import com.github.tvbox.osc.ui.components.HomeBackdrop
 import com.github.tvbox.osc.ui.components.ImagePalette
 import com.github.tvbox.osc.ui.components.PosterSize
 import com.github.tvbox.osc.ui.components.VodPoster
+import com.github.tvbox.osc.ui.components.appCardShape
+import com.github.tvbox.osc.ui.components.fxCardShadow
 import com.github.tvbox.osc.ui.theme.ControlThemeStore
 import com.github.tvbox.osc.ui.theme.EffectsState
 import com.github.tvbox.osc.util.HomeSettings
@@ -296,7 +298,14 @@ private fun CarouselHero(
                     }
                     .fillMaxWidth()
                     .aspectRatio(EffectsState.config.posterAspectRatio)
-                    .clip(RoundedCornerShape(16.dp))
+                    // 立体悬浮画在海报表面上，和分类行/列表页同款：
+                    // 曲面成球时跳过（球自带网格高光，和 PressableCard 的
+                    // skipRelief 同款逻辑）；圆角跟全局走，默认 16dp，和原来一样。
+                    .then(
+                        if (wallPosterEffects().warpDegree > 0f) Modifier
+                        else Modifier.fxCardShadow(appCardShape(16.dp), effects = wallPosterEffects())
+                    )
+                    .clip(appCardShape(16.dp))
                     .clickable { onCardClick(video) },
             ) {
                 VodPoster(
@@ -938,7 +947,14 @@ private fun FoldHeroWindmillPoster(
                 this.rotationZ = rotation
                 this.alpha = alpha
             }
-            .clip(RoundedCornerShape(8.dp))
+            // 立体悬浮画在海报表面上，和分类行/列表页同款：
+            // 曲面成球时跳过（球自带网格高光，和 PressableCard 的
+            // skipRelief 同款逻辑）；圆角跟全局走，默认 8dp，和原来一样。
+            .then(
+                if (wallPosterEffects().warpDegree > 0f) Modifier
+                else Modifier.fxCardShadow(appCardShape(8.dp), effects = wallPosterEffects())
+            )
+            .clip(appCardShape(8.dp))
             .clickable { onClick() },
     ) {
         VodPoster(

@@ -698,13 +698,16 @@ private fun DrawScope.drawFacetedFace(shape: Shape, s: Float, lightFactor: Float
                 nx = -nx
                 ny = -ny
             }
-            // 2026-12-03: 白色切光线已去掉；暗线加深到 0.12、加粗到 1.4px，让刻面分界看得清。
+            // 2026-12-03: 白色切光线已去掉；暗线加深到 0.12，让刻面分界看得清。
+            // 线宽/偏移全是相对值：按海报短边的 0.5% 算（典型海报约 1.25px，
+            // 和原来的 1.4px 差不多），1 列大海报和 4 列小海报按比例缩放、看着一致。
             val shadeLineAlpha = htScaled(0.12f * t)
+            val lineW = 0.005f * minOf(w, h)
             drawLine(
                 color = shadeLine.copy(alpha = shadeLineAlpha),
-                start = Offset(p0.x - nx * 1f, p0.y - ny * 1f),
-                end = Offset(p1.x - nx * 1f, p1.y - ny * 1f),
-                strokeWidth = 1.4f,
+                start = Offset(p0.x - nx * lineW * 0.7f, p0.y - ny * lineW * 0.7f),
+                end = Offset(p1.x - nx * lineW * 0.7f, p1.y - ny * lineW * 0.7f),
+                strokeWidth = lineW,
             )
         }
     }
@@ -1130,16 +1133,35 @@ fun Modifier.fxCapsuleLift(shape: Shape, strength: Float = 1f, effects: EffectsC
 
 
 /**
+ * 卡片形状的圆角半径（px）：Rounded 取四角最大半径；矩形/其它形状取 0
+ * （尖角）。圆角定立体形态：0 = FACETED 立方体切面，>0 = DOME 垫子鼓起来。
+ */
+private fun DrawScope.shapeCornerRadius(shape: Shape): Float {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    return when (outline) {
+        is Outline.Rounded -> maxOf(
+            outline.roundRect.topLeftCornerRadius.x,
+            outline.roundRect.topRightCornerRadius.x,
+            outline.roundRect.bottomRightCornerRadius.x,
+            outline.roundRect.bottomLeftCornerRadius.x,
+        )
+        else -> 0f
+    }
+}
+
+/**
  * 悬浮立体 for standalone cards (poster/detail/subscription cards with
  * air around them): 立体只做在卡片本身面上，不在外面画投射阴影圈
  * （drawCastShadow 已删——立体是海报本身浮起来，不是外面一圈透明阴影）。
  * 剖面分路，和 fxGroupBevel 同款：
- * DOME（默认）= 垫子鼓起来（drawCushionFace，Mike 手绘图：中间的面
- * 浮起来、四边往下斜收到外框，像枕头/软垫；内面淡白高光、四边斜面
- * 淡黑，中间亮、四边暗；内面圆角跟着卡片圆角走，圆角 0.1-1 微微圆、
- * 越大越圆润）；FACETED = 立方体/宝石切面（drawFacetedFace，平切面
- * 亮度不同、细净分界线、不用白、暖灰对比；切面边沿着卡片轮廓走，
- * 圆角 0 时就是尖的、锋利的）；FLAT = 淡光 + 内收斜面。亮边线
+ * DOME / FACETED（默认档）= 形态由圆角定（drawCushionFace /
+ * drawFacetedFace）：圆角 0（尖角）= FACETED 立方体/宝石切面（平切面
+ * 亮度不同、细净分界线、不用白、暖灰对比，切面边沿着卡片轮廓走，
+ * 圆角 0 时就是尖的、锋利的）；圆角 0.1-1 = DOME 垫子鼓起来（Mike
+ * 手绘图：中间的面浮起来、四边往下斜收到外框，像枕头/软垫；内面
+ * 淡白高光、四边斜面淡黑，中间亮、四边暗；内面圆角跟着卡片圆角走、
+ * 越大越圆润）。圆角滑杆拉到哪，形态就跟到哪；开关关 = 无立体。
+ * FLAT = 淡光 + 内收斜面。亮边线
  * （drawCrispPosterRim）不再画——白圈贴着海报边，和 DOME 的“四边暗”、
  * FACETED 的“不用白”都冲突。At 0 this is a no-op (flat).
  * [crispRim] 保留签名（调用方照常传），不再画。
@@ -1160,8 +1182,13 @@ fun Modifier.fxCardShadow(shape: Shape, crispRim: Boolean = false, effects: Effe
         .drawWithContent {
             drawContent()
             when {
-                cfg.isReliefFaceted -> drawFacetedFace(shape, s, cfg.lightFactor)
-                cfg.isReliefDome -> drawCushionFace(shape, s, cfg.lightFactor)
+                cfg.isReliefDome || cfg.isReliefFaceted -> {
+                    // 圆角定形态：圆角 0（尖角）= FACETED 立方体/宝石切面；
+                    // 圆角 > 0 = DOME 垫子鼓起来，内面圆角跟着卡片走、越大越圆润。
+                    // 圆角滑杆拉到哪，形态就跟到哪（0-1 连续变）。
+                    if (shapeCornerRadius(shape) <= 0.5f) drawFacetedFace(shape, s, cfg.lightFactor)
+                    else drawCushionFace(shape, s, cfg.lightFactor)
+                }
                 cfg.isReliefPorcelain -> drawPorcelainFace(shape, s)
                 cfg.isReliefCocoa -> drawCocoaFace(shape, s)
                 cfg.isReliefCyber -> drawCyberFace(shape, s)
