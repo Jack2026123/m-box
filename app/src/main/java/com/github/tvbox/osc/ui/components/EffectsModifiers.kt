@@ -522,6 +522,89 @@ private fun DrawScope.drawDomeFace(shape: Shape, s: Float, lightFactor: Float) {
 }
 
 /**
+ * 垫子鼓起来的脸（Mike 手绘图 1000443134：海报像一块浮起来的垫子/软垫）：
+ * 中间的面浮起来、四边往下斜收到外框。全部画在卡片轮廓内：
+ * 内面 = 外框向中心缩放（f = 1 - 0.20s），内面的圆角跟着卡片圆角走
+ * （圆角 0.1-1 微微圆、越大越圆润；圆角 0 时内面也是尖角）；
+ * 内面一团柔和的淡白高光（光源左上，高光中心略偏左上，峰值 0.20s，
+ * 柔和渐变到透明）；四边斜面各一层淡黑暖灰渐变（内缘透明 → 外缘
+ * 最暗 0.22s），中间亮、四边暗。没有不透明色块，不画卡片外面。
+ * 海报面本身的光影，不是投影。
+ */
+private fun DrawScope.drawCushionFace(shape: Shape, s: Float, lightFactor: Float) {
+    if (s <= 0f) return
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val f = 1f - 0.20f * s
+    val innerPath = scaledOutlinePath(outline, f) ?: return
+    val outerPath = outlineToPath(outline)
+    val inner = innerPath.getBounds()
+    val dark = ReliefWarmGray
+    clipPath(outerPath) {
+        // 四边斜面：外缘暗 → 内缘透明，夹在外框与内面之间。
+        clipPath(innerPath, ClipOp.Difference) {
+            val edgeAlpha = htScaled(0.22f * s)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(dark.copy(alpha = edgeAlpha), Color.Transparent),
+                    startY = 0f,
+                    endY = inner.top,
+                ),
+                topLeft = Offset(0f, 0f),
+                size = Size(w, inner.top),
+            )
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, dark.copy(alpha = edgeAlpha)),
+                    startY = inner.bottom,
+                    endY = h,
+                ),
+                topLeft = Offset(0f, inner.bottom),
+                size = Size(w, h - inner.bottom),
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(dark.copy(alpha = edgeAlpha), Color.Transparent),
+                    startX = 0f,
+                    endX = inner.left,
+                ),
+                topLeft = Offset(0f, 0f),
+                size = Size(inner.left, h),
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, dark.copy(alpha = edgeAlpha)),
+                    startX = inner.right,
+                    endX = w,
+                ),
+                topLeft = Offset(inner.right, 0f),
+                size = Size(w - inner.right, h),
+            )
+        }
+        // 内面高光：淡白径向渐变，光源左上，高光中心略偏左上。
+        clipPath(innerPath) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = htScaled(lightScaled(0.20f * s, lightFactor))),
+                        Color.White.copy(alpha = htScaled(lightScaled(0.07f * s, lightFactor))),
+                        Color.Transparent,
+                    ),
+                    center = Offset(
+                        inner.left + inner.width * 0.42f,
+                        inner.top + inner.height * 0.36f,
+                    ),
+                    radius = 0.75f * maxOf(inner.width, inner.height),
+                ),
+                size = Size(w, h),
+            )
+        }
+    }
+}
+
+/**
  * Geometric-faceted face (logtest42 third profile): the card face as a
  * cut gemstone. Construction, deterministic and size-independent: 8
  * perimeter points in order (4 corners + 4 edge midpoints) fan into 8
@@ -1051,10 +1134,12 @@ fun Modifier.fxCapsuleLift(shape: Shape, strength: Float = 1f, effects: EffectsC
  * air around them): 立体只做在卡片本身面上，不在外面画投射阴影圈
  * （drawCastShadow 已删——立体是海报本身浮起来，不是外面一圈透明阴影）。
  * 剖面分路，和 fxGroupBevel 同款：
- * DOME（默认）= 中间一团柔和的高光往四周渐暗 + 四边收暗（drawDomeFace，
- * 就是“海报鼓起来”的画法：光源左上、高光中心偏左上、低透明度、
- * 柔和渐变、不盖图）；FACETED = 平切面亮度不同、细净分界线、不用白
- * （drawFacetedFace）；FLAT = 淡光 + 内收斜面。亮边线
+ * DOME（默认）= 垫子鼓起来（drawCushionFace，Mike 手绘图：中间的面
+ * 浮起来、四边往下斜收到外框，像枕头/软垫；内面淡白高光、四边斜面
+ * 淡黑，中间亮、四边暗；内面圆角跟着卡片圆角走，圆角 0.1-1 微微圆、
+ * 越大越圆润）；FACETED = 立方体/宝石切面（drawFacetedFace，平切面
+ * 亮度不同、细净分界线、不用白、暖灰对比；切面边沿着卡片轮廓走，
+ * 圆角 0 时就是尖的、锋利的）；FLAT = 淡光 + 内收斜面。亮边线
  * （drawCrispPosterRim）不再画——白圈贴着海报边，和 DOME 的“四边暗”、
  * FACETED 的“不用白”都冲突。At 0 this is a no-op (flat).
  * [crispRim] 保留签名（调用方照常传），不再画。
@@ -1076,7 +1161,7 @@ fun Modifier.fxCardShadow(shape: Shape, crispRim: Boolean = false, effects: Effe
             drawContent()
             when {
                 cfg.isReliefFaceted -> drawFacetedFace(shape, s, cfg.lightFactor)
-                cfg.isReliefDome -> drawDomeFace(shape, s, cfg.lightFactor)
+                cfg.isReliefDome -> drawCushionFace(shape, s, cfg.lightFactor)
                 cfg.isReliefPorcelain -> drawPorcelainFace(shape, s)
                 cfg.isReliefCocoa -> drawCocoaFace(shape, s)
                 cfg.isReliefCyber -> drawCyberFace(shape, s)
