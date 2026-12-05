@@ -811,49 +811,37 @@ internal fun PartitionSection(
                         // PressableCard 层（VodCard.posterSurfaceModifier），多边形 /
                         // 心形只裁海报图，下方标题字不再被裁（见 VodCard.kt）。
                         if (!ControlThemeStore.isElementHidden(posterId)) {
-                            if (foldWall && wallCols == 1) {
-                                // 折叠 1 列：N 字形三折叠（单张海报竖切三条，
-                                // 左平、中斜、右平，两条折痕处各有一根铰链销），
-                                // 不是普通的单张大海报。
-                                FoldedNPoster(
-                                    video = video,
-                                    onCardClick = { onCardClick(video) },
-                                    onCardLongClick = { onCardLongClick(video) },
-                                    cameraDistance = cameraDistance,
-                                    modifier = Modifier.width(effectiveWidth),
-                                )
-                            } else {
-                                VodCard(
-                                    video = video,
-                                    onClick = { onCardClick(video) },
-                                    onLongClick = { onCardLongClick(video) },
-                                    modifier = Modifier.width(effectiveWidth).let {
-                                        when {
-                                            wallCols == 1 && (posterWall || foldWall) ->
-                                                it.singleColumnPoster(singleColumnTilt(index), cameraDistance)
-                                            foldWall -> it.foldPosterRow(index % wallCols, wallCols, cameraDistance)
-                                            posterWall -> it.wallPoster(index % wallCols, wallCols, index, cameraDistance)
-                                            else -> it
-                                        }
+                            // 折叠 1 列也是正常海报（平的，统一山谷形，
+                            // 单列就是平的，不切三条），宽度 = 内容宽的一半。
+                            VodCard(
+                                video = video,
+                                onClick = { onCardClick(video) },
+                                onLongClick = { onCardLongClick(video) },
+                                modifier = Modifier.width(effectiveWidth).let {
+                                    when {
+                                        foldWall -> it.foldPosterRow(index % wallCols, wallCols, cameraDistance)
+                                        wallCols == 1 && posterWall -> it.singleColumnPoster(singleColumnTilt(index), cameraDistance)
+                                        posterWall -> it.wallPoster(index % wallCols, wallCols, index, cameraDistance)
+                                        else -> it
                                     }
-                                    // 折叠多列：每张海报后面垫上它那对的补齐量
-                                    // （foldGapAfter），每对投影缺口都是 4dp，
-                                    // 中间那对也不贴；最后一张后面没有海报了，不垫。
-                                    // 1 列不用垫（N 字形卡片本身是平的框，缝就是 4dp）。
-                                    .let {
-                                        if (foldWall && wallCols > 1 && index < videos.size - 1)
-                                            it.padding(end = foldGapAfter(index % wallCols, wallCols, effectiveWidth, FOLD_TILT_DEG, 4.dp))
-                                        else it
-                                    },
-                                    posterSurfaceModifier = controlSurfaceModifier(posterId, ControlElementKind.POSTER),
-                                    // 3.08：该海报由百变控件接管（原浮雕按双开关决定画不画，见 VodCard）。
-                                    controlThemeManaged = true,
-                                    // 3.10：标题字长按出小编辑框（与表面 modifier 同一个 id）；
-                                    // 海报图长按仍是海报菜单，不动。
-                                    posterElementId = posterId,
-                                    style = VodCardStyle.Stacked,
-                                )
-                            }
+                                }
+                                // 折叠多列：每张海报后面垫上它那对的补齐量
+                                // （foldGapAfter），每对投影缺口都是 4dp，
+                                // 中间那对也不贴；最后一张后面没有海报了，不垫。
+                                // 1 列不用垫（行间距就是 4dp）。
+                                .let {
+                                    if (foldWall && wallCols > 1 && index < videos.size - 1)
+                                        it.padding(end = foldGapAfter(index % wallCols, wallCols, effectiveWidth, FOLD_TILT_DEG, 4.dp))
+                                    else it
+                                },
+                                posterSurfaceModifier = controlSurfaceModifier(posterId, ControlElementKind.POSTER),
+                                // 3.08：该海报由百变控件接管（原浮雕按双开关决定画不画，见 VodCard）。
+                                controlThemeManaged = true,
+                                // 3.10：标题字长按出小编辑框（与表面 modifier 同一个 id）；
+                                // 海报图长按仍是海报菜单，不动。
+                                posterElementId = posterId,
+                                style = VodCardStyle.Stacked,
+                            )
                         }
                     }
                     item(key = "more_$title") {
@@ -867,7 +855,7 @@ internal fun PartitionSection(
                     // 前一张不盖后一张，标题和集数标签都不被盖住。
                     // 1 列：一排一张大海报，卡片宽 = 内容宽的一半（别满宽，
                     // 不然一张竖向占大半屏），影廊轻微倾斜 ±14° 交替；
-                    // 折叠 1 列是 N 字形三折叠卡片（见上面 FoldedNPoster）。
+                    // 折叠 1 列是正常海报（平的，统一山谷形，单列就是平的）。
                     val tiltDeg = if (foldWall) FOLD_TILT_DEG else GALLERY_TILT_DEG
                     val targetGap = if (foldWall) 4.dp else 6.dp
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -879,7 +867,7 @@ internal fun PartitionSection(
                         val spacingTilt = if (wallCols == 1) SINGLE_COLUMN_TILT_DEG else tiltDeg
                         // 折叠多列：不用统一的 spacedBy（每对的投影缺口要单独补齐），
                         // 行间距设成 0，缝靠每张海报后面的 foldGapAfter 垫；
-                        // 折叠 1 列：N 字形卡片本身是平的框，缝就是 4dp；
+                        // 折叠 1 列：平的海报，行间距就是 4dp；
                         // 影廊还是统一的 spacedBy（每张斜得一样多）。
                         val rowArrangement = when {
                             foldWall && wallCols > 1 -> Arrangement.spacedBy(0.dp)

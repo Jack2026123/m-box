@@ -89,7 +89,6 @@ import com.github.tvbox.osc.ui.page.foldGridPoster
 import com.github.tvbox.osc.ui.page.openVodCardOrDetail
 import com.github.tvbox.osc.ui.page.shouldPrefetchNextPage
 import com.github.tvbox.osc.ui.page.wallCameraDistance
-import com.github.tvbox.osc.ui.page.FoldedNPoster
 import com.github.tvbox.osc.ui.page.foldRowMetrics
 import com.github.tvbox.osc.ui.page.SINGLE_COLUMN_WIDTH_FRACTION
 import com.github.tvbox.osc.ui.page.singleColumnPoster
@@ -378,8 +377,8 @@ private fun VideoGrid(
     if (isGallery && gridColumns == 1) {
         // 影廊 1 列：一次只显示一张大海报，左右自动翻（4 秒翻一张，
         // 和轮播/书一样），也能手动左右滑着翻；不要上下滚动的竖向列表
-        // （一屏两三张大海报、上下滑着看）。折叠 1 列是 N 字形三折叠卡片
-        // （见下面 isFold && gridColumns == 1 那支）。
+        // （一屏两三张大海报、上下滑着看）。折叠 1 列是竖向滚动的列表，
+        // 一张张正常宽的海报上下排开（见下面 isWall && gridColumns == 1 那支）。
         GallerySingleColumnPager(
             videos = videos,
             onCardClick = onCardClick,
@@ -396,63 +395,45 @@ private fun VideoGrid(
         state = gridState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 28.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(hSpacing),
-        verticalArrangement = Arrangement.spacedBy(if (isWall) 12.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isGallery) 12.dp else 16.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (isFold && gridColumns == 1) {
-            // 折叠 1 列：N 字形三折叠——单张海报竖切三条（左平、中斜、
-            // 右平，两条折痕处各有一根铰链销）；自动翻页在轮播顶部，
-            // 这里是竖向滚动的列表、没有自动翻页。
-            // 海报宽度收一半居中（和影廊 1 列列表一样），别满宽，
-            // 不然一张竖向占大半屏、一屏只能看一张。
-            itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { _, video ->
+        itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { index, video ->
+            if (isWall && gridColumns == 1) {
+                // 1 列：一排一张大海报，像轮播中间那张主海报——
+                // 大、突出、有主角感；这里是竖向滚动的列表，一张张
+                // 大海报上下排开、自己滑着看，不自动切、没有圆点、
+                // 没有两边的小海报。宽度收一半居中，别满宽，不然一张
+                // 竖向占大半屏、一屏只能看一张；影廊轻微倾斜 ±14° 交替，
+                // 保留 3D 感；折叠是平的（统一山谷形，单列就是平的）。
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FoldedNPoster(
-                        video = video,
-                        onCardClick = { onCardClick(video) },
-                        onCardLongClick = { onCardLongClick(video) },
-                        cameraDistance = cameraDistance,
-                        modifier = Modifier.fillMaxWidth(SINGLE_COLUMN_WIDTH_FRACTION),
-                    )
-                }
-            }
-        } else {
-            itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { index, video ->
-                if (isWall && gridColumns == 1) {
-                    // 影廊 1 列：一排一张大海报，像轮播中间那张主海报——
-                    // 大、突出、有主角感；这里是竖向滚动的列表，一张张
-                    // 大海报上下排开、自己滑着看，不自动切、没有圆点、
-                    // 没有两边的小海报。宽度收一半居中，别满宽，不然一张
-                    // 竖向占大半屏、一屏只能看一张；轻微倾斜 ±14° 交替，保留 3D 感。
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        VodCard(
-                            video = video,
-                            onClick = { onCardClick(video) },
-                            onLongClick = { onCardLongClick(video) },
-                            style = VodCardStyle.Stacked,
-                            modifier = Modifier.fillMaxWidth(SINGLE_COLUMN_WIDTH_FRACTION)
-                                .singleColumnPoster(singleColumnTilt(index), cameraDistance),
-                        )
-                    }
-                } else {
                     VodCard(
                         video = video,
                         onClick = { onCardClick(video) },
                         onLongClick = { onCardLongClick(video) },
                         style = VodCardStyle.Stacked,
-                        modifier = when {
-                            isFold -> Modifier.foldGridPoster(index, gridColumns, cameraDistance)
-                            isGallery -> Modifier.wallPoster(index % gridColumns, gridColumns, index, cameraDistance)
-                            else -> Modifier
-                        },
+                        modifier = Modifier.fillMaxWidth(SINGLE_COLUMN_WIDTH_FRACTION)
+                            .let {
+                                if (isFold) it.foldGridPoster(index, gridColumns, cameraDistance)
+                                else it.singleColumnPoster(singleColumnTilt(index), cameraDistance)
+                            },
                     )
                 }
+            } else {
+                VodCard(
+                    video = video,
+                    onClick = { onCardClick(video) },
+                    onLongClick = { onCardLongClick(video) },
+                    style = VodCardStyle.Stacked,
+                    modifier = when {
+                        isFold -> Modifier.foldGridPoster(index, gridColumns, cameraDistance)
+                        isGallery -> Modifier.wallPoster(index % gridColumns, gridColumns, index, cameraDistance)
+                        else -> Modifier
+                    },
+                )
             }
         }
         if (enableLoadMore) {
