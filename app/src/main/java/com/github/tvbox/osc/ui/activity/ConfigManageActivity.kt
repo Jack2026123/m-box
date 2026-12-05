@@ -14,6 +14,7 @@ import com.github.tvbox.osc.io.startLocalConfig
 import com.github.tvbox.osc.ui.components.SheetHostScaffold
 import com.github.tvbox.osc.ui.components.WallpaperBackdropPage
 import com.github.tvbox.osc.ui.page.ConfigManageScreen
+import com.github.tvbox.osc.ui.page.ConfigMode
 import com.github.tvbox.osc.ui.theme.AVBoxTheme
 import com.github.tvbox.osc.ui.theme.enableTransparentEdgeToEdge
 import com.github.tvbox.osc.util.LOG
@@ -24,8 +25,17 @@ import java.util.zip.ZipInputStream
 class ConfigManageActivity : BaseActivity() {
 
     companion object {
+        private const val EXTRA_INITIAL_MODE = "initial_mode"
+
         fun start(context: Context) {
             context.startActivity(Intent(context, ConfigManageActivity::class.java))
+        }
+
+        /** 直开小程序 tab（底部导航“海阔”点按）。 */
+        fun startMiniApp(context: Context) {
+            val intent = Intent(context, ConfigManageActivity::class.java)
+            intent.putExtra(EXTRA_INITIAL_MODE, ConfigMode.MiniApp.name)
+            context.startActivity(intent)
         }
     }
 
@@ -326,11 +336,14 @@ class ConfigManageActivity : BaseActivity() {
 
     override fun init() {
         enableTransparentEdgeToEdge()
+        val initialMode = intent.getStringExtra(EXTRA_INITIAL_MODE)?.let {
+            runCatching { ConfigMode.valueOf(it) }.getOrNull()
+        } ?: ConfigMode.Vod
         findViewById<ComposeView>(R.id.compose_view).setContent {
             AVBoxTheme {
                 SheetHostScaffold {
                     WallpaperBackdropPage {
-                        ConfigManageScreen(onNavigateBack = { finish() })
+                        ConfigManageScreen(onNavigateBack = { finish() }, initialMode = initialMode)
                     }
                 }
             }

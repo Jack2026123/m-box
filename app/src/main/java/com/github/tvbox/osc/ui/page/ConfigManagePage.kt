@@ -115,7 +115,7 @@ private fun badgeText(name: String, url: String, emptyText: String): String = wh
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ConfigManageScreen(onNavigateBack: () -> Unit) {
+fun ConfigManageScreen(onNavigateBack: () -> Unit, initialMode: ConfigMode = ConfigMode.Vod) {
     val context = LocalContext.current
     // 本地配置文件选择器：同理就地注册；结果处理沿用 io 层的 handleLocalConfigResult。
     val localConfigLauncher = rememberLauncherForActivityResult(
@@ -185,7 +185,7 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
             initializer { ConfigManageViewModel { TmdbApi.DefaultTmdbClient() } }
         },
     )
-    var mode by rememberSaveable { mutableStateOf(ConfigMode.Vod) }
+    var mode by rememberSaveable { mutableStateOf(initialMode) }
     val hiddenModes by SubscribeVisibility.hiddenModes.collectAsState()
     // 1.86：阅读不在配置管理里了（只在底部 📖），Reading 从可见页里去掉；
     // 音乐也不在配置管理里了（只在底部 🎵 → 源管理），Music 从可见页里去掉；
