@@ -132,7 +132,9 @@ object PictureEffects {
         detail.setProfile(profile)
         val enabled = !profile.isNoOp || anime4kWanted
         openedThisSession = enabled
-        if (enabled) player.applyVideoEffects(effectsFor(anime4kWanted))
+        // 没开效果也要推一次空列表：MPV 的均衡器不是活的，切回原始后靠这次推空清掉；
+        // EXO 推空列表无害（本来就没效果）。
+        player.applyVideoEffects(if (enabled) effectsFor(anime4kWanted) else emptyList())
     }
 
     fun onPlayerReleased(player: FongmiKernelPlayer) {
@@ -194,7 +196,10 @@ object PictureEffects {
         detail.setProfile(profile)
         if (tunneling) return
         if (openedThisSession) {
-            if (RedrawPolicy.shouldRedrawOnParams(player.isPlaying, player.isPictureEffectsActive())) {
+            // MPV 的均衡器不是活的，改参数必须重推；EXO 的 Effect 是活的，只暂停时才重推。
+            if (player.isMpvKernel()) {
+                player.applyVideoEffects(effectsFor(anime4kOpened))
+            } else if (RedrawPolicy.shouldRedrawOnParams(player.isPlaying, player.isPictureEffectsActive())) {
                 player.redrawVideoFrame()
             }
             return

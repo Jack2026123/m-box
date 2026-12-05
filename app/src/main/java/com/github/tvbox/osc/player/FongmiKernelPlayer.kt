@@ -17,8 +17,11 @@ import androidx.media3.common.text.Cue
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
+import androidx.media3.mpvplayer.MpvPlayer
 import com.fongmi.android.tv.App
 import com.fongmi.android.tv.player.PlayerManager
+import com.fongmi.android.tv.player.effect.video.MpvVideoEffectController
+import com.fongmi.android.tv.player.effect.video.VideoEffectProfile
 import com.fongmi.android.tv.player.engine.PlayerEngine
 import com.fongmi.android.tv.player.media.PlaySpec
 import com.fongmi.android.tv.player.mpv.MpvErrorMessageProvider
@@ -89,6 +92,16 @@ class FongmiKernelPlayer(
     private var attachedPlayer: Player? = null
     private var rebuildingManager = false
     private var cachedSpec: PlaySpec? = null
+
+    // 画面参数：最近一次推的效果记下来。EXO 的 GlEffect 是活的（setProfile 直接改下一帧），
+    // MPV 的均衡器不是活的、每次都要重推；换内核重建出新播放器实例时也要重推。
+    private val mpvVideoEffectController = MpvVideoEffectController()
+
+    @Volatile
+    private var pictureEffectsApplied = false
+
+    @Volatile
+    private var lastPictureEffects: List<Effect> = emptyList()
 
     /** 2.0 直驱：状态只如实上报，不推导、不闩锁、不补播。 */
     private val _stateFlow = MutableStateFlow(PlayState.IDLE)
@@ -361,6 +374,8 @@ class FongmiKernelPlayer(
             if (frameTracking) player.setVideoFrameMetadataListener(frameListener)
         }
         applyPendingOutputs(player)
+        // 换内核重建出新播放器实例，之前推的画面效果要重推一遍（新实例上没有）。
+        if (lastPictureEffects.isNotEmpty()) applyVideoEffects(lastPictureEffects)
         pendingSpeed?.let { manager?.setSpeed(it) }
         pendingVolume?.let { setPlayerVolume(player, it) }
         pendingLooping?.let { setPlayerLooping(player, it) }
@@ -868,6 +883,8 @@ class FongmiKernelPlayer(
     override fun release() {
         managerGeneration++
         rebuildingManager = false
+        pictureEffectsApplied = false
+        lastPictureEffects = emptyList()
         val current = manager
         if (current != null) {
             detachPlayer(current.player)
@@ -1076,17 +1093,84 @@ class FongmiKernelPlayer(
         return transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG
     }
 
-    fun isPictureEffectsActive(): Boolean = false
+    /**
+     * 画面参数是不是真的在生效：既要本集推过非空效果，也要底层播放器当前真的支持特效管线。
+     * EXO 看 ExoPlayer.getVideoEffectsSupport()，MPV 看 MpvPlayer.getVideoEffectsSupport()；
+     * DRM、隧道、渲染器不支持时这里返回 false，面板就按实情报 DecoderUnsupported/Tunneling。
+     */
+    fun isPictureEffectsActive(): Boolean {
+        if (!pictureEffectsApplied) return false
+        val player = manager?.player ?: return false
+        return if (isMpvKernel()) {
+            val mpv = player as? MpvPlayer ?: return false
+            mpv.videoEffectsSupport == MpvPlayer.VIDEO_EFFECTS_SUPPORTED
+        } else {
+            val exo = player as? ExoPlayer ?: return false
+            exo.videoEffectsSupport == ExoPlayer.VIDEO_EFFECTS_SUPPORTED
+        }
+    }
 
     fun notifyVideoOutputResolution(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
         com.github.tvbox.osc.player.effect.PictureEffects.setOutputCanvas(width, height)
     }
 
+    /**
+     * 暂停时改参数才会调到这里（RedrawPolicy）：把最近一次的效果再推一遍。
+     * EXO 的 Effect 是活的、重推无害；MPV 的均衡器必须重推才跟得上新 profile。
+     */
     fun redrawVideoFrame() {
+        if (lastPictureEffects.isNotEmpty()) applyVideoEffects(lastPictureEffects)
     }
 
-    fun applyVideoEffects(effects: List<androidx.media3.common.Effect>) {
+    /**
+     * 画面参数接真实管线。EXO：Media3 Effect 列表直接推给 ExoPlayer.setVideoEffects；
+     * MPV：Media3 Effect 用不上，改按当前画面 profile 推 MpvVideoEqualizer（和 fongmi 的
+     * MpvVideoEffectController 同一套换算；Anime4K 在 MPV 没有对应实现、只生效预设/锐度）。
+     * 空列表 = 清掉效果。
+     */
+    fun applyVideoEffects(effects: List<Effect>) {
+        lastPictureEffects = effects
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { applyVideoEffects(effects) }
+            return
+        }
+        val player = manager?.player ?: run {
+            pictureEffectsApplied = false
+            return
+        }
+        runCatching {
+            if (isMpvKernel()) {
+                val mpv = player as? MpvPlayer ?: return@runCatching
+                if (effects.isEmpty()) {
+                    mpvVideoEffectController.clear(mpv)
+                } else {
+                    val profile = com.github.tvbox.osc.player.effect.PictureEffects.applied()
+                    mpvVideoEffectController.apply(mpv, pictureProfileToVideoEffectProfile(profile))
+                }
+                pictureEffectsApplied = effects.isNotEmpty()
+            } else {
+                val exo = player as? ExoPlayer ?: return@runCatching
+                exo.setVideoEffects(effects)
+                pictureEffectsApplied = effects.isNotEmpty()
+            }
+        }.onFailure {
+            LOG.i("echo-picture-effects apply failed: ${it.message}")
+            pictureEffectsApplied = false
+        }
     }
+
+    private fun pictureProfileToVideoEffectProfile(
+        profile: com.github.tvbox.osc.player.effect.PictureProfile,
+    ): VideoEffectProfile = VideoEffectProfile.custom(
+        profile.saturation,
+        profile.contrast,
+        profile.brightness,
+        profile.sharpness,
+        profile.shadowLift,
+        profile.gamma,
+        profile.hue,
+        profile.temperature,
+    )
 
 }
