@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -143,11 +144,18 @@ fun foldAngleK(col: Int, columns: Int, tiltDeg: Float): Float =
 // 三对投影缺口 [5.21, 4.0, 5.21]dp；2 列：卡片 164.81dp。
 fun foldRowMetrics(rowWidth: Dp, columns: Int, tiltDeg: Float, targetGap: Dp): Pair<Dp, Dp> {
     val n = columns.coerceAtLeast(1)
-    val kSum = (0 until n - 1).sumOf { foldAngleK(it, n, tiltDeg) + foldAngleK(it + 1, n, tiltDeg) }
+    // 注意：这里不用 sumOf/maxOfOrNull（lambda 返回 Float 时重载歧义，
+    // 编译不过），直接用显式循环累加，类型都写死成 Float。
+    var kSum = 0f
+    var maxPairK = 0f
+    for (i in 0 until n - 1) {
+        val pairK = foldAngleK(i, n, tiltDeg) + foldAngleK(i + 1, n, tiltDeg)
+        kSum += pairK
+        if (pairK > maxPairK) maxPairK = pairK
+    }
     val cardWidth = (rowWidth.value - (n - 1) * targetGap.value) / (n - kSum)
-    val maxPairK = (0 until n - 1).maxOfOrNull { foldAngleK(it, n, tiltDeg) + foldAngleK(it + 1, n, tiltDeg) } ?: 0f
     val spacing = targetGap.value - maxPairK * cardWidth
-    return cardWidth.dp to spacing.dp
+    return Dp(cardWidth) to Dp(spacing)
 }
 
 // 折叠第 i 对海报（第 i 张和第 i+1 张之间）的行内补齐量：
@@ -374,8 +382,10 @@ fun FoldedNPoster(
 // 只显示海报的三分之一（整张海报宽 fullW，向左错开 strip * fullW / 3）。
 // 中条斜 N_FOLD_TILT_DEG（转轴在左边缘 = 左边的折痕），
 // 左条和右条是平的（rotationY = 0，不用转）。
+// 注意：必须是 RowScope 扩展——.weight() 只有在 Row 作用域里才有，
+// 普通 @Composable 里用会报 Unresolved reference 'weight'。
 @Composable
-private fun NStrip(
+private fun RowScope.NStrip(
     video: Movie.Video,
     strip: Int,
     fullW: Dp,

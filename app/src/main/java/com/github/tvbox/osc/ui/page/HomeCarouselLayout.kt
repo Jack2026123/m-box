@@ -633,7 +633,7 @@ private fun FoldHeroCarousel(
 // 布局：左、右两列小海报，中间一列大海报；小海报两张叠一列
 // （上下各一张），大海报一列占满高度。
 // 尺寸从海报比例算：两列小海报 + 中间大海报，缝 8dp；
-// 5 张：中间大海报宽约 (W + gap * aspect - 2 * gap) / 2；
+// 5 张：中间大海报宽约 (W + gap * aspect - gap * 2) / 2；
 // 3 张：左右各 1 列小海报（左列 1 张、右列 1 张，竖向居中）；
 // 2 张：中间大 + 右边 1 张小；1 张：中间 1 张大。
 // 360dp 宽的手机上，中间大海报约 159dp 宽（约 238dp 高），
@@ -686,7 +686,9 @@ private fun FoldHeroPage(
             else -> 0
         }
         val centerW = when (sideCols) {
-            2 -> (width + gap * aspect - 2 * gap) / 2
+            // 注意：Dp 只能写在乘号左边（gap * 2），写 2 * gap 编译不过
+            // （Int 没有 times(Dp) 这个重载）。
+            2 -> (width + gap * aspect - gap * 2) / 2
             1 -> (width - gap + gap * aspect / 2) / 1.5f
             else -> width * 0.6f
         }
