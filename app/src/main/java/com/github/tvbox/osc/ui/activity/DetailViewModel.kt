@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.fongmi.android.tv.player.exo.NbReferer
 import com.github.tvbox.osc.R
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.api.loader.BrowserPlaySpider
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.bean.AbsXml
 import com.github.tvbox.osc.bean.Movie
@@ -519,7 +520,9 @@ class DetailViewModel : ViewModel() {
                     info.playerCfg = record.playerCfg
                     info.reverseSort = record.reverseSort
                 } else {
-                    info.playIndex = 0
+                    // 三态：browser_play 载荷里带了 start 起播位时从那集起播（阅读器跨态分发、浏览器三态入口都靠它）；
+                    // 没写 start 的旧载荷照旧从 0 起播。
+                    info.playIndex = BrowserPlaySpider.startIndex(vodId)
                     info.playFlag = null
                     info.playerCfg = ""
                     info.reverseSort = false

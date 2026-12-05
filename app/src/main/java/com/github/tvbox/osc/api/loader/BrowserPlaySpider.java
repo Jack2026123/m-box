@@ -70,6 +70,39 @@ public class BrowserPlaySpider extends Spider {
         }
     }
 
+    /** 三态：带起播位的载荷 —— 「start」= 详情页应起播的集号（集表即三态表）。 */
+    public static String browserPlayId(String title, List<String> urls, String referer, String ua, int startIndex) {
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("title", title == null ? "" : title);
+            JSONArray array = new JSONArray();
+            for (String url : urls) {
+                if (url != null && (url.startsWith("http") || url.startsWith("pics://") || url.startsWith("novel://"))) array.put(url);
+            }
+            payload.put("urls", array);
+            if (!TextUtils.isEmpty(referer)) payload.put("ref", referer);
+            if (!TextUtils.isEmpty(ua)) payload.put("ua", ua);
+            if (startIndex > 0) payload.put("start", startIndex);
+            return BPLAY_PREFIX + Base64.encodeToString(payload.toString().getBytes(StandardCharsets.UTF_8),
+                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** 三态：从 browser_play 载荷里读起播位；不是本载荷或没写 start 时返回 0。 */
+    public static int startIndex(String id) {
+        try {
+            if (!isBrowserPlayId(id)) return 0;
+            String json = id.substring(BPLAY_PREFIX.length());
+            JSONObject payload = new JSONObject(new String(Base64.decode(json,
+                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING), StandardCharsets.UTF_8));
+            return Math.max(0, payload.optInt("start", 0));
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
     /** r489：多线路载荷 —— lines=[{"name":"LZ源","eps":[{"name":"01","url":"…"},…]}]，与旧 urls 载荷并存。 */
     public static String browserPlayIdLines(String title, org.json.JSONArray lines, String referer, String ua) {
         try {
@@ -158,11 +191,19 @@ public class BrowserPlaySpider extends Spider {
                     total = 0;
                 }
             } else {
+                // 三态：表里同时有正文/图集时，唯一的视频集叫「播放视频」，不叫「第 N 集」。
+                boolean triState = false;
+                int videoCount = 0;
+                for (String u : urls) {
+                    if (u.startsWith("pics://") || u.startsWith("novel://")) triState = true;
+                    else videoCount++;
+                }
                 StringBuilder playUrl = new StringBuilder();
                 for (int i = 0; i < urls.size(); i++) {
                     if (i > 0) playUrl.append('#');
                     String u = urls.get(i);
-                    String epName = u.startsWith("pics://") ? "查看图片" : u.startsWith("novel://") ? "阅读正文" : episodeNameOf(u, i);
+                    String epName = u.startsWith("pics://") ? "查看图片" : u.startsWith("novel://") ? "阅读正文"
+                            : (triState && videoCount == 1 ? "播放视频" : episodeNameOf(u, i));
                     playUrl.append(epName).append('$').append(u);
                 }
                 from = "网页视频";

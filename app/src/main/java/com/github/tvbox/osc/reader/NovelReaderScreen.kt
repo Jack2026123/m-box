@@ -373,6 +373,11 @@ fun NovelReaderScreen(
 
     fun goChapter(target: Int) {
         if (target in 0 until totalChapters) {
+            // 三态：目标集不是正文（图集/视频）→ 整表 + 目标集位回详情页分发，关当前阅读器
+            if (ReaderTriState.dispatchIfForeign(context, session, target, ReaderTriState.Kind.NOVEL)) {
+                onBack()
+                return
+            }
             // Auto-read is stopped only by its own button (settled
             // spec), so chapter changes — manual or auto-read's own —
             // leave it running; the scroll body repositions itself.

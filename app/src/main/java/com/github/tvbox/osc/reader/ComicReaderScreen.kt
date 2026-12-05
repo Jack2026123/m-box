@@ -233,6 +233,11 @@ fun ComicReaderScreen(
 
     fun goChapter(target: Int) {
         if (target in 0 until totalChapters) {
+            // 三态：目标话不是图集（正文/视频）→ 整表 + 目标集位回详情页分发，关当前阅读器
+            if (ReaderTriState.dispatchIfForeign(context, session, target, ReaderTriState.Kind.COMIC)) {
+                onBack()
+                return
+            }
             zoomedPage = null
             chapterIndex = target
             currentImage = 0

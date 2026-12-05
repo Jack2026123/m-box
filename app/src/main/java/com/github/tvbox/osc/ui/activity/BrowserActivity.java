@@ -3216,6 +3216,18 @@ public class BrowserActivity extends BaseActivity {
                 binding.browserWeb.loadUrl(pageUrls.get(0));
                 return;
             }
+            // 三态：视频直链 + 正文/图集同时存在 → 统一集表 [正文, 图集, 视频...]，整表进详情页、
+            //   起播视频位（集表即三态表，详情页目录可任意切态；阅读器里跨态也回详情页分发）。
+            if (!mediaUrls.isEmpty() && hasTriStateTextOrPics()) {
+                List<String> tri = new ArrayList<>();
+                if (hasTriStateText()) tri.add(novelPayload());
+                if (hasTriStatePics()) tri.add("pics://" + TextUtils.join("&&", pageImages));
+                int start = tri.size();
+                tri.addAll(mediaUrls);
+                DebugLogStore.add("browser", "[三态] 正文/图集/视频 " + tri.size() + " 集，起播视频位 " + start + " 标题=" + pageTitle);
+                playBrowserUrlsStart(pageTitle, tri, start);
+                return;
+            }
             DebugLogStore.add("browser", "[r473] 网页视频收集 " + urls.size() + " 条 标题=" + pageTitle);
             if (urls.size() == 1) {
                 DebugLogStore.add("browser", "[r473] 网页视频单集起播 " + sub(urls.get(0), 100));
@@ -3282,16 +3294,19 @@ public class BrowserActivity extends BaseActivity {
     }
 
     private void probeContent(final boolean thenRoute) {
-        if (hasVideo) {   // 有视频页保持「原生播放」语义，不做图文音分流
-            if (thenRoute) playNativeFallback();
-            return;
-        }
+        // 三态：有视频页也跑图文音探测（只收数据、不分流、不改按钮），供 playNative 建三态集表；
+        // 以前这里直接 return，视频页永远收不到正文/图集，所以吃瓜页只能播视频、切不出去。
         binding.browserWeb.evaluateJavascript(AUDIO_PROBE, v -> {
             pageAudios = parseEpisodeList(v);
             binding.browserWeb.evaluateJavascript(IMG_PROBE, v2 -> {
                 pageImages = parseEpisodeList(v2);
                 binding.browserWeb.evaluateJavascript(TEXT_PROBE, v3 -> {
                     parseTextProbe(v3);
+                    if (hasVideo) {
+                        DebugLogStore.add("browser", "[三态探测] 视频页 正文=" + pageTextLen + "字 图集=" + pageImages.size() + "张 音频=" + pageAudios.size());
+                        if (thenRoute) playNativeFallback();
+                        return;
+                    }
                     if (thenRoute) {
                         DebugLogStore.add("browser", "[r477] 实时补探完成 文字=" + pageTextLen + " 图="
                                 + pageImages.size() + " 音=" + pageAudios.size() + " → 立即分流");
@@ -3436,6 +3451,16 @@ public class BrowserActivity extends BaseActivity {
         //   目录页 text=0；routeNovel 抽「第N章」锚组整本章节列表（≥2 章）进阅读器按需回源。
         if (pageNovel >= 1) {
             routeNovel();
+            return true;
+        }
+        // 三态（无视频页）：正文 + 图集同时存在 → 统一集表 [正文, 图集]，整表进详情页、
+        //   起播图集位（入口形态是「查看图片」）；详情页目录可任意切态，阅读器里跨态也回详情页分发。
+        if (hasTriStateText() && hasTriStatePics()) {
+            List<String> tri = new ArrayList<>();
+            tri.add(novelPayload());
+            tri.add("pics://" + TextUtils.join("&&", pageImages));
+            DebugLogStore.add("browser", "[三态] 正文/图集 " + tri.size() + " 集，起播图集位 标题=" + pageTitle);
+            playBrowserUrlsStart(pageTitle, tri, 1);
             return true;
         }
         if (pageImages.size() >= 3 || (pageGseq >= 1 && !pageImages.isEmpty())) {
@@ -4846,6 +4871,37 @@ public class BrowserActivity extends BaseActivity {
             return;
         }
         JumpKt.jumpToDetail(this, payload, BrowserPlaySpider.KEY, title, null, false, true, true);
+    }
+
+    /**
+     * 三态：整表进壳播放器并从指定集起播 —— 与 playBrowserUrls 不同，这里不把 index>0 截成单集，
+     * 而是把整张三态集表 [正文, 图集, 视频...] 连同起播位一起打包（载荷 start 字段），
+     * 详情页按起播位起播，集表即三态表，目录可任意切态。
+     */
+    private void playBrowserUrlsStart(String title, List<String> urls, int start) {
+        if (urls == null || urls.isEmpty()) return;
+        int s = Math.max(0, Math.min(start, urls.size() - 1));
+        String payload = BrowserPlaySpider.browserPlayId(title, urls, bplayReferer(), bplayUa(), s);
+        if (TextUtils.isEmpty(payload)) {
+            Notify.show("未检测到可提取的视频地址");
+            return;
+        }
+        JumpKt.jumpToDetail(this, payload, BrowserPlaySpider.KEY, title, null, false, true, true);
+    }
+
+    /** 三态正文判定：复用 r474 正文探测的结果（最大文字块 ≥200 字且非空）。 */
+    private boolean hasTriStateText() {
+        return pageTextLen >= 200 && !TextUtils.isEmpty(pageText);
+    }
+
+    /** 三态图集判定：复用 r474 图集探测的结果（大图 ≥3 张，或图集结构信号 + 有图）。 */
+    private boolean hasTriStatePics() {
+        return pageImages.size() >= 3 || (pageGseq >= 1 && !pageImages.isEmpty());
+    }
+
+    /** 三态：正文或图集任一存在（视频页建三态集表的门槛）。 */
+    private boolean hasTriStateTextOrPics() {
+        return hasTriStateText() || hasTriStatePics();
     }
 
     /**

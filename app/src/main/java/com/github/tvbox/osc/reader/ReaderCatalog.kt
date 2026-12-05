@@ -36,6 +36,9 @@ fun ReaderCatalogDialog(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // 三态：集表里混着正文/图集/视频时，每项前面加形态徽标（📖正文 / 🖼图集 / ▶视频），
+    // 目录里一眼能看出哪集是哪态、点哪集就切哪态；纯小说/纯漫画的表不加（原样）。
+    val showBadges = episodes.any { ReaderTriState.kindOf(it.url) != ReaderTriState.Kind.NOVEL }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = title, style = MaterialTheme.typography.titleMedium) },
@@ -59,7 +62,7 @@ fun ReaderCatalogDialog(
                         val selected = index == currentIndex
                         val shape = RoundedCornerShape(50)
                         androidx.compose.material3.Text(
-                            text = "${index + 1}. ${episode.name}",
+                            text = "${index + 1}. ${if (showBadges) ReaderTriState.badge(episode.url) + " " else ""}${episode.name}",
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
